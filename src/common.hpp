@@ -296,11 +296,110 @@ struct alignas(64) Agg {
             if ((size_t)(e - p) < sizeof(T)) throw std::runtime_error("truncated aggregate blob");
             T v; memcpy(&v, p, sizeof(T)); p += sizeof(T); return v;
         }
+        u64 var() {
+            u64 v = 0; int s = 0;
+            for (;;) {
+                if (p >= e || s > 63) throw std::runtime_error("bad varint");
+                u8 b = (u8)*p++;
+                v |= (u64)(b & 0x7F) << s;
+                if (!(b & 0x80)) return v;
+                s += 7;
+            }
+        }
     };
+    static void putv(std::string& o, u64 v) {
+        while (v >= 0x80) { o += (char)(u8)(v | 0x80); v >>= 7; }
+        o += (char)(u8)v;
+    }
+    template <class V> static std::vector<std::pair<u64, const V*>> sorted_entries(const FlatMap<V>& m) {
+        std::vector<std::pair<u64, const V*>> v;
+        v.reserve(m.size());
+        m.for_each([&](u64 k, const V& x) { v.emplace_back(k, &x); });
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        return v;
+    }
+    // COMPACT encoding (Part 3 optimisation): entries sorted by key, keys
+    // delta-encoded, all integers as LEB128 varints, minutes relative to the
+    // smallest minute in the blob.  About 3x smaller than serialize().
+    void serialize_compact(std::string& o) const {
+        o.clear();
+        put(o, (u32)0x4C474132);  // "LGA2"
+        for (u64 c : {lines, parsed, ignored, malformed, fails, invalid, success}) putv(o, c);
+        u32 base = 0xFFFFFFFFu;
+        ip.for_each([&](u64, const IpStat& v) { base = std::min(base, v.first_min); });
+        if (base == 0xFFFFFFFFu) base = 0;
+        putv(o, base);
+        auto ipv = sorted_entries(ip);
+        putv(o, ipv.size());
+        u64 prev = 0;
+        for (auto& [k, v] : ipv) {
+            putv(o, k - prev); prev = k;
+            putv(o, v->fails); putv(o, v->invalid); putv(o, v->success);
+            putv(o, v->first_min - base); putv(o, v->last_min - v->first_min);
+            putv(o, v->last_success ? v->last_success - base : 0);
+        }
+        auto imv = sorted_entries(ipmin);
+        putv(o, imv.size());
+        prev = 0;
+        for (auto& [k, v] : imv) {
+            u64 kk = (k & 0xFFFFFFFF00000000ULL) | (u64)((u32)k - base);
+            putv(o, kk - prev); prev = kk; putv(o, *v);
+        }
+        auto pv = sorted_entries(pairs);
+        putv(o, pv.size());
+        prev = 0;
+        for (auto& [k, v] : pv) { putv(o, k - prev); prev = k; putv(o, *v); }
+        putv(o, user.size());
+        user.for_each([&](u64 k, const UserStat& v) {
+            put(o, k); putv(o, v.fails); putv(o, v.success); putv(o, v.name.size()); o.append(v.name);
+        });
+        auto hv = sorted_entries(hour);
+        putv(o, hv.size());
+        prev = 0;
+        for (auto& [k, v] : hv) { putv(o, k - prev); prev = k; putv(o, v->fails); putv(o, v->success); }
+    }
+    void merge_compact(Reader& r) {
+        lines += r.var(); parsed += r.var(); ignored += r.var(); malformed += r.var();
+        fails += r.var(); invalid += r.var(); success += r.var();
+        u32 base = (u32)r.var();
+        u64 n = r.var(), k = 0;
+        ip.reserve(ip.size() + n);
+        for (u64 i = 0; i < n; i++) {
+            k += r.var();
+            IpStat s;
+            s.fails = r.var(); s.invalid = r.var(); s.success = r.var();
+            s.first_min = base + (u32)r.var(); s.last_min = s.first_min + (u32)r.var();
+            u64 ls = r.var(); s.last_success = ls ? base + (u32)ls : 0;
+            merge_ip(ip[k], s);
+        }
+        n = r.var(); k = 0;
+        ipmin.reserve(ipmin.size() + n);
+        for (u64 i = 0; i < n; i++) {
+            k += r.var();
+            u64 real = (k & 0xFFFFFFFF00000000ULL) | (u64)((u32)k + base);
+            ipmin[real] += (u32)r.var();
+        }
+        n = r.var(); k = 0;
+        pairs.reserve(pairs.size() + n);
+        for (u64 i = 0; i < n; i++) { k += r.var(); pairs[k] = (u32)r.var(); }
+        n = r.var();
+        for (u64 i = 0; i < n; i++) {
+            u64 h = r.get<u64>(); u64 f = r.var(); u64 s = r.var(); u64 len = r.var();
+            if ((u64)(r.e - r.p) < len) throw std::runtime_error("truncated name");
+            UserStat& u = user[h]; u.fails += f; u.success += s;
+            if (u.name.empty()) u.name.assign(r.p, (size_t)len);
+            r.p += len;
+        }
+        n = r.var(); k = 0;
+        for (u64 i = 0; i < n; i++) { k += r.var(); HourStat& h = hour[k]; h.fails += r.var(); h.success += r.var(); }
+        if (r.p != r.e) throw std::runtime_error("trailing bytes in compact blob");
+    }
     // Streaming merge of a serialised aggregate (no temporary maps).
     void merge_blob(const char* data, size_t n) {
         Reader r{data, data + n};
-        if (r.get<u32>() != 0x4C474131) throw std::runtime_error("bad aggregate magic");
+        u32 magic = r.get<u32>();
+        if (magic == 0x4C474132) { merge_compact(r); return; }
+        if (magic != 0x4C474131) throw std::runtime_error("bad aggregate magic");
         lines += r.get<u64>(); parsed += r.get<u64>(); ignored += r.get<u64>(); malformed += r.get<u64>();
         fails += r.get<u64>(); invalid += r.get<u64>(); success += r.get<u64>();
         u64 n1 = r.get<u64>();

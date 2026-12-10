@@ -1,0 +1,100 @@
+# LogGuard: parallel and distributed SSH brute-force detection
+
+CCP project for Parallel and Distributed Computing (CS-426), domain C (server log security).
+Group: Abdul Moueed (233536), Alwaz (233590), Muneeb (233560).
+
+LogGuard scans large SSH authentication logs and flags IP addresses with at least 20 failed logins
+inside any 10-minute window. It marks a flag **CRITICAL** when the same IP later logs in successfully,
+and adds a **SPRAY** tag when an IP tried 200 or more usernames. The same analysis exists in three forms,
+and all three produce byte-identical reports:
+
+| Program | Model | File |
+|---|---|---|
+| `lg_seq` | sequential baseline (streaming) | `src/seq.cpp` |
+| `lg_par` | shared memory, OpenMP (one node) | `src/par.cpp`, `src/engine.hpp` |
+| `lg_coord` + `lg_worker` | distributed (TCP sockets), each worker runs OpenMP, fault tolerant | `src/coordinator.cpp`, `src/worker.cpp`, `src/net.hpp` |
+
+Helper programs: `lg_gen` (deterministic dataset generator), `lg_prof` (stage-wise profiler) and
+`lg_fsbench` (false-sharing micro-benchmark).
+
+## Build
+
+Windows (MSYS2 UCRT64 g++ with OpenMP; install it with
+`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp`):
+
+    powershell -ExecutionPolicy Bypass -File build.ps1
+
+The executables and the runtime DLLs they need go to `bin\`. Copy that folder to the other lab PCs;
+those PCs do not need MSYS2.
+
+Linux:
+
+    make -j
+
+## Generate the data
+
+Every node can create an identical replica. The output is byte-identical for any thread count.
+
+    bin\lg_gen --lines 12000000 --out ..\data\auth_12M.log    # 1.28 GB, standard dataset
+    bin\lg_gen --lines 48000000 --out ..\data\auth_48M.log    # 5.12 GB, scaling dataset
+
+## Run
+
+    bin\lg_seq --data ..\data\auth_12M.log --out report_seq.txt
+    bin\lg_par --data ..\data\auth_12M.log --out report_par.txt --threads 8 --schedule dynamic
+    # distributed, on one PC (three local workers):
+    python scripts\cluster.py --data ..\data\auth_12M.log --workers 3 --threads 8
+    # distributed, on a LAN (see "Running on 3 PCs" below)
+
+Each program prints one JSON line with its timings. The report is a plain text file; compare reports with
+`certutil -hashfile report.txt SHA256` (Windows) or `sha256sum` (Linux).
+
+### Options
+
+* `lg_par`: `--threads N`, `--schedule static|dynamic|guided`, `--block-kb 4096`, `--agg local|shared`
+  (`shared` is the slow version with a lock, kept to show lock contention).
+  Set `LG_MERGE_NO_RESERVE=1` to reproduce the hash-merge problem from before the fix.
+* `lg_coord`: `--expect N` (number of workers to wait for), `--task-mb 64`, `--inflight 2`, `--hb-timeout 3`,
+  `--ship` (send input bytes instead of using local replicas), `--speculate`, `--checkpoint FILE`,
+  `--checkpoint-every K`, `--resume`, `--json stats.json`, `--bind`, `--port`.
+* `lg_worker`: `--coord host:port`, `--data`, `--threads`, `--name`, `--reconnect-sec S`.
+  Fault injection: `--die-after-tasks K`, `--die-after-sec S`, `--hang-after-sec S`, `--slow F`.
+
+## Running on 3 PCs (Part 3)
+
+1. Connect the three PCs to the same LAN and note the coordinator PC's IP address (`ipconfig`).
+2. Copy the `bin\` folder and the `scripts\` folder to every PC.
+3. On every PC, generate the same dataset: `bin\lg_gen --lines 48000000 --out D:\data\auth_48M.log`.
+   The coordinator rejects a worker whose file size differs.
+4. Coordinator PC: `powershell -File scripts\run_coordinator.ps1 -Data D:\data\auth_48M.log -Expect 3`.
+   Allow `lg_coord.exe` through Windows Firewall (private networks) when Windows asks.
+5. Every PC, including the coordinator PC:
+   `powershell -File scripts\run_worker.ps1 -Coord <coordinator-ip> -Data D:\data\auth_48M.log -Threads <cores>`.
+6. To test fault tolerance, close one worker window (or press Ctrl+C) while the job is running.
+   The coordinator log shows the failure being detected and the lost tasks being re-queued, and the report
+   still matches `lg_seq`.
+
+## Tests and experiments
+
+    python tests\run_tests.py            # correctness suite (known answers, Python oracle, parallel, distributed, faults)
+    python tests\run_tests.py --part2    # sequential and shared-memory tests only
+    python scripts\bench_part1.py        # baseline and profile           -> results\part1
+    python scripts\bench_part2.py        # thread and schedule experiments -> results\part2
+    python scripts\bench_part3.py        # distributed experiments        -> results\part3
+    python scripts\figures_part2.py / figures_part3.py    # plots
+
+## Design in one paragraph
+
+The input is cut into 64 MB byte-range tasks, and each task is cut into 4 MB blocks. A line belongs to the
+range that contains its first byte. Each OpenMP thread fills private hash maps, and the maps are combined
+by a tree reduction. Every aggregate is a commutative monoid (sum, min, max or set union), so partial
+results can be merged in any order and still equal the sequential result exactly. The coordinator hands
+tasks out dynamically (pull model, two tasks in flight per worker). It detects failures through TCP
+disconnects and 3-second heartbeat timeouts, re-queues the lost tasks, and merges every task result exactly
+once (identified by task id). It can also checkpoint the merged state and resume after its own crash. At the
+end it sorts the (IP, minute) failure counts and slides the 10-minute window over them.
+
+## Acknowledgements
+
+C++17, OpenMP (GCC libgomp), Winsock2/POSIX sockets, Python (matplotlib, pandas), and a synthetic dataset.
+Claude (Anthropic), an AI assistant, helped draft code and text. All members reviewed and tested the work.

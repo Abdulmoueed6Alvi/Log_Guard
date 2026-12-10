@@ -1,4 +1,4 @@
-// LogGuard distributed WORKER.
+﻿// LogGuard distributed WORKER.
 //
 // Connects to the coordinator, receives byte-range tasks, processes each task
 // with the OpenMP engine (shared-memory parallelism inside the node), and
@@ -7,7 +7,7 @@
 // (which runs an OpenMP team per task).
 //
 // Usage: lg_worker --coord 192.168.1.10:5555 --data auth.log --threads 8 [--name w1]
-//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0]
+//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--raw]
 //  fault injection (for experiments):
 //        [--die-after-tasks K]  crash (process exit) when the (K+1)-th task arrives
 //        [--die-after-sec S]    crash S seconds after the first task arrives
@@ -40,6 +40,7 @@ int main(int argc, char** argv) {
     long long die_after_tasks = a.num("--die-after-tasks", -1);
     double die_after_sec = a.dbl("--die-after-sec", -1), hang_after_sec = a.dbl("--hang-after-sec", -1), slow = a.dbl("--slow", 0);
     double reconnect_sec = a.dbl("--reconnect-sec", 0);
+    bool compact = !a.has("--raw");  // compact result encoding (default) vs raw fixed-width encoding
     u64 local_size = data.empty() ? 0 : file_size(data);
 
     std::atomic<bool> hang{false}, fault_armed{false};
@@ -141,7 +142,7 @@ int main(int argc, char** argv) {
                 std::_Exit(4);
             }
             std::string blob;
-            agg.serialize(blob);
+            if (compact) agg.serialize_compact(blob); else agg.serialize(blob);
             double compute = now_s() - c0;
             cum_compute += compute;
             if (slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds((long long)(compute * slow * 1000)));

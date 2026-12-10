@@ -1,4 +1,4 @@
-// LogGuard distributed COORDINATOR (master).
+﻿// LogGuard distributed COORDINATOR (master).
 //
 // * Splits the input into byte-range tasks (data decomposition).
 // * Dynamic, pull-style load balancing: each worker keeps up to --inflight
@@ -17,7 +17,7 @@
 // Usage: lg_coord --data auth.log --port 5555 --expect 3 --out report.txt
 //        [--bind 0.0.0.0] [--task-mb 64] [--inflight 2] [--hb-timeout 3]
 //        [--ship] [--speculate] [--checkpoint ck.bin --checkpoint-every 8 [--resume]]
-//        [--json stats.json]
+//        [--json stats.json] [--ingress-mbps 117]
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -136,6 +136,10 @@ int main(int argc, char** argv) {
     double hb_timeout = a.dbl("--hb-timeout", 3.0);
     bool ship = a.has("--ship"), speculate = a.has("--speculate");
     double spec_factor = a.dbl("--spec-factor", 2.5);
+    // Emulated network: cap the coordinator's ingress bandwidth (MB/s) to model
+    // a shared 1 GbE link when all processes run on one host.  0 = unlimited.
+    double ingress_mbps = a.dbl("--ingress-mbps", 0);
+    double link_free_at = 0, egress_free_at = 0;  // full duplex: separate in/out timelines
     u64 size = file_size(data);
 
     std::vector<Task> tasks;
@@ -201,6 +205,12 @@ int main(int argc, char** argv) {
         }
         double s0 = now_s();
         bool ok = send_msg(w.s, M_TASK, p.s);
+        if (ingress_mbps > 0) {  // same emulated link, outbound direction
+            double start = std::max(s0, egress_free_at);
+            egress_free_at = start + (double)(p.s.size() + sizeof(MsgHdr)) / (ingress_mbps * 1e6);
+            double wait = egress_free_at - now_s();
+            if (wait > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(wait * 1e6)));
+        }
         t_send += now_s() - s0;
         if (!ok) { mark_dead(w, "send failed"); return; }
         w.bytes_out += p.s.size() + sizeof(MsgHdr);
@@ -249,6 +259,12 @@ int main(int argc, char** argv) {
                 u32 type; std::string pl;
                 double r0 = now_s();
                 if (!recv_msg(w.s, type, pl)) { mark_dead(w, "connection lost"); continue; }
+                if (ingress_mbps > 0) {  // the bytes occupy the link for len/bandwidth seconds
+                    double start = std::max(r0, link_free_at);
+                    link_free_at = start + (double)(pl.size() + sizeof(MsgHdr)) / (ingress_mbps * 1e6);
+                    double wait = link_free_at - now_s();
+                    if (wait > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(wait * 1e6)));
+                }
                 double r1 = now_s();
                 w.last_seen = r1;
                 w.bytes_in += pl.size() + sizeof(MsgHdr);
@@ -341,11 +357,11 @@ int main(int argc, char** argv) {
              "\"lines\":%llu,\"t_total\":%.4f,\"t_dist\":%.4f,\"t_merge_tail\":%.4f,\"t_merge_busy\":%.4f,\"t_finalize\":%.4f,"
              "\"t_sort\":%.4f,\"t_coord_send\":%.4f,\"t_coord_recv\":%.4f,\"sum_task_compute\":%.4f,\"bytes_to_workers\":%llu,"
              "\"bytes_from_workers\":%llu,\"failures\":%zu,\"reassigned\":%llu,\"dup_results\":%llu,\"spec_launched\":%llu,"
-             "\"checkpoints\":%d,\"t_checkpoint\":%.4f,\"t_resume\":%.4f,",
+             "\"checkpoints\":%d,\"t_checkpoint\":%.4f,\"t_resume\":%.4f,\"ingress_mbps\":%.1f,",
              W.size(), expect, ship ? "ship" : "replicated", tasks.size(), (unsigned long long)(task_bytes >> 20), inflight,
              (unsigned long long)m.global.lines, t_total, t_dist, t_after_merge - t_dist, m.busy, t_final, ft.sort, t_send,
              t_recv, sum_comp, (unsigned long long)bout, (unsigned long long)bin, fails.size(), (unsigned long long)reassigned,
-             (unsigned long long)dup_results, (unsigned long long)spec_launched, m.ck_count, m.ck_time, t_resume);
+             (unsigned long long)dup_results, (unsigned long long)spec_launched, m.ck_count, m.ck_time, t_resume, ingress_mbps);
     js = b;
     js += "\"per_worker\":[";
     for (size_t i = 0; i < W.size(); i++) {
