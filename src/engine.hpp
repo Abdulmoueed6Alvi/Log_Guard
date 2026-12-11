@@ -83,4 +83,40 @@ inline Agg process_range_parallel(const std::function<std::unique_ptr<Source>()>
     }
     return std::move(locals[0]);
 }
+
+// Part 3 worker path: scan [begin, end) into the caller's thread-local
+// aggregates, which live as long as the worker.  Each thread empties its own
+// aggregate first (capacity is kept, so the maps do not regrow on every task).
+// No merge here: the caller encodes the locals directly with ShardEncoder.
+inline void scan_range_into(std::vector<Agg>& locals, const std::function<std::unique_ptr<Source>()>& make_source,
+                            u64 begin, u64 end, int threads, u64 block, const std::string& sched, EngineStats* es) {
+    if (block == 0) block = 4u << 20;
+    if ((int)locals.size() < threads) locals.resize((size_t)threads);
+    u64 nblocks = end > begin ? (end - begin + block - 1) / block : 0;
+    std::vector<double> busy((size_t)threads, 0.0);
+    std::vector<u64> nb((size_t)threads, 0);
+    omp_sched_t kind = parse_schedule(sched);
+    omp_set_schedule(kind, kind == omp_sched_static ? 0 : 1);
+    double t0 = now_s();
+#pragma omp parallel num_threads(threads)
+    {
+        int t = omp_get_thread_num();
+        Agg& my = locals[(size_t)t];
+        my.reset();
+        std::unique_ptr<Source> src = make_source();
+        std::vector<char> buf;
+        double b0 = now_s();
+#pragma omp for schedule(runtime) nowait
+        for (long long b = 0; b < (long long)nblocks; b++) {
+            u64 bb = begin + (u64)b * block, be = std::min(end, bb + block);
+            for_each_line_in_range(*src, bb, be, buf, [&](const char* s, const char* e) { my.add_line(s, e); });
+            nb[(size_t)t]++;
+        }
+        busy[(size_t)t] = now_s() - b0;
+    }
+    if (es) {
+        es->threads = threads; es->blocks = nblocks; es->t_scan = now_s() - t0; es->t_merge = 0;
+        es->thread_busy = busy; es->thread_blocks = nb;
+    }
+}
 }  // namespace lg

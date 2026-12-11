@@ -120,33 +120,55 @@ def main():
             check(f"dist 12M 3 workers, {tm} MB tasks == lg_seq", sha(out) == h12)
         run_cluster(d12, out, 3, 8, ship=True, log_dir=log_dir)
         check("dist 12M shipped input == lg_seq", sha(out) == h12)
+        for enc in ("compact", "raw"):
+            run_cluster(d12, out, 3, 8, worker_extra={i: ["--encoding", enc] for i in range(3)}, log_dir=log_dir)
+            check(f"dist 12M 3 workers, {enc} (unsharded) results == lg_seq", sha(out) == h12)
+        for mt in (1, 8):
+            run_cluster(d12, out, 3, 8, coord_extra=["--merge-threads", str(mt)], log_dir=log_dir)
+            check(f"dist 12M 3 workers, {mt} coordinator merge thread(s) == lg_seq", sha(out) == h12)
         # ---- 5. fault injection (48M so that the job runs long enough)
-        for k, after in enumerate((0.5, 1.0, 1.5)):
+        for k, after in enumerate((0.3, 0.6, 0.9)):
             st, _ = run_cluster(d48, out, 3, 8, kill_worker=k % 3, kill_after=after, log_dir=log_dir)
             check(f"fault: kill w{k % 3 + 1} at {after}s == lg_seq", sha(out) == h48 and st["failures"] == 1,
                   f"reassigned={st['reassigned']}")
         st, _ = run_cluster(d48, out, 3, 8, worker_extra={1: ["--die-after-tasks", "3"]}, log_dir=log_dir)
         check("fault: w2 crashes on its 4th task == lg_seq", sha(out) == h48 and st["failures"] == 1)
-        st, _ = run_cluster(d48, out, 3, 8, worker_extra={2: ["--hang-after-sec", "0.7"]}, log_dir=log_dir)
-        check("fault: w3 freezes (heartbeat timeout) == lg_seq", sha(out) == h48 and st["failures"] == 1)
+        st, _ = run_cluster(d48, out, 3, 8, worker_extra={2: ["--hang-after-sec", "0.5"]}, log_dir=log_dir)
+        check("fault: w3 freezes, suspected and its tasks re-executed == lg_seq",
+              sha(out) == h48 and st["suspects"] >= 1 and st["orphan_reissued"] >= 1, f"reissued={st['orphan_reissued']}")
+        st, _ = run_cluster(d48, out, 3, 8, worker_extra={2: ["--hang-after-sec", "0.5"]},
+                            coord_extra=["--suspect-after", "0"], log_dir=log_dir)
+        check("fault: w3 freezes, suspicion off (heartbeat timeout) == lg_seq", sha(out) == h48 and st["failures"] == 1)
         st, _ = run_cluster(d48, out, 3, 8, worker_extra={0: ["--die-after-tasks", "2"], 1: ["--die-after-tasks", "6"]}, log_dir=log_dir)
         check("fault: two of three workers crash == lg_seq", sha(out) == h48 and st["failures"] == 2)
         st, _ = run_cluster(d48, out, 3, 8, worker_extra={0: ["--slow", "3"]}, speculate=True, log_dir=log_dir)
         check("fault: straggler + speculative execution == lg_seq", sha(out) == h48, f"spec={st['spec_launched']} dup={st['dup_results']}")
         st, _ = run_cluster(d48, out, 3, 8, kill_worker=1, kill_after=0.6, restart_worker_after=0.3, log_dir=log_dir)
         check("fault: killed worker restarts and rejoins == lg_seq", sha(out) == h48)
-        # coordinator crash + resume
+        # coordinator crash + resume (write-ahead log, torn tail, old snapshot method)
         ck = os.path.join(tmp, "ck.bin")
-        if os.path.exists(ck):
-            os.remove(ck)
-        try:
-            run_cluster(d48, out, 3, 8, worker_extra={i: ["--slow", "4"] for i in range(3)},
-                        coord_extra=["--checkpoint", ck, "--checkpoint-every", "5"], timeout=2.5, log_dir=log_dir)
-            crashed = False
-        except RuntimeError:
-            crashed = True  # coordinator killed by the timeout = coordinator crash
+
+        def crash_coordinator(extra):
+            if os.path.exists(ck):
+                os.remove(ck)
+            try:
+                run_cluster(d48, out, 3, 8, worker_extra={i: ["--slow", "4"] for i in range(3)},
+                            coord_extra=["--checkpoint", ck] + extra, timeout=2.5, log_dir=log_dir)
+                return False
+            except RuntimeError:
+                return True  # coordinator killed by the timeout = coordinator crash
+        crashed = crash_coordinator(["--checkpoint-every", "5"])
         st, _ = run_cluster(d48, out, 3, 8, coord_extra=["--checkpoint", ck, "--checkpoint-every", "5", "--resume"], log_dir=log_dir)
-        check("fault: coordinator crash + --resume from checkpoint == lg_seq", crashed and sha(out) == h48 and st["t_resume"] > 0)
+        check("fault: coordinator crash + --resume from WAL == lg_seq", crashed and sha(out) == h48 and st["t_resume"] > 0)
+        crashed = crash_coordinator(["--checkpoint-every", "5"])
+        size = os.path.getsize(ck)
+        with open(ck, "r+b") as f:  # torn last record, as if the crash hit in the middle of a write
+            f.truncate(size - 1000)
+        st, _ = run_cluster(d48, out, 3, 8, coord_extra=["--checkpoint", ck, "--resume"], log_dir=log_dir)
+        check("fault: coordinator crash, torn WAL tail + --resume == lg_seq", crashed and sha(out) == h48)
+        crashed = crash_coordinator(["--checkpoint-mode", "snapshot", "--checkpoint-every", "3"])
+        st, _ = run_cluster(d48, out, 3, 8, coord_extra=["--checkpoint", ck, "--checkpoint-mode", "snapshot", "--resume"], log_dir=log_dir)
+        check("fault: coordinator crash + --resume from snapshot == lg_seq", crashed and sha(out) == h48)
 
     n_ok = sum(1 for r in results if r[1])
     print(f"\n{n_ok}/{len(results)} tests passed in {time.time() - t0:.0f} s")

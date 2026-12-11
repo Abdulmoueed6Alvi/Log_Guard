@@ -1,4 +1,4 @@
-﻿// LogGuard - common definitions shared by all programs.
+// LogGuard - common definitions shared by all programs.
 // Parsing, mergeable aggregates (a commutative monoid), serialisation and
 // the final detection/report step.  Every program (sequential, OpenMP,
 // distributed) uses the SAME semantics, so their reports must be identical.
@@ -102,6 +102,13 @@ struct FlatMap {
     // long linear-probing clusters (quadratic behaviour).  Reserving A to at
     // least B's capacity first removes the pathology.
     void reserve(size_t n) { while (n * 10 > keys.size() * 7) grow(); }
+    // Empty the map but keep its capacity (reused thread-local maps, no regrowth).
+    void clear_keep() {
+        if (count)
+            for (size_t i = 0; i < keys.size(); i++)
+                if (keys[i] != EMPTY) { keys[i] = EMPTY; vals[i] = V{}; }
+        count = 0;
+    }
     void clear_free() { std::vector<u64>().swap(keys); std::vector<V>().swap(vals); count = 0; init(16); }
     V& operator[](u64 k) {
         if ((count + 1) * 10 > keys.size() * 7) grow();
@@ -273,6 +280,10 @@ struct alignas(64) Agg {
         o.hour.for_each([&](u64 k, const HourStat& v) { HourStat& h = hour[k]; h.fails += v.fails; h.success += v.success; });
     }
     void free_all() { *this = Agg(); }
+    void reset() {
+        lines = parsed = ignored = malformed = fails = invalid = success = 0;
+        ip.clear_keep(); ipmin.clear_keep(); pairs.clear_keep(); user.clear_keep(); hour.clear_keep();
+    }
 
     // ---------------- binary serialisation (little-endian hosts only) ----
     template <class T> static void put(std::string& o, const T& v) { o.append((const char*)&v, sizeof(T)); }
@@ -321,42 +332,55 @@ struct alignas(64) Agg {
     // COMPACT encoding (Part 3 optimisation): entries sorted by key, keys
     // delta-encoded, all integers as LEB128 varints, minutes relative to the
     // smallest minute in the blob.  About 3x smaller than serialize().
-    void serialize_compact(std::string& o) const {
-        o.clear();
-        put(o, (u32)0x4C474132);  // "LGA2"
-        for (u64 c : {lines, parsed, ignored, malformed, fails, invalid, success}) putv(o, c);
+    // encode_body() writes one compact body from key-sorted entry lists; it is
+    // used for a whole aggregate (LGA2) and for each shard section (LGA3).
+    struct UserRef { u64 k, fails, success; const std::string* name; };
+    static void encode_body(std::string& o, const u64 (&cnt)[7], const std::vector<std::pair<u64, IpStat>>& ipv,
+                            const std::vector<std::pair<u64, u32>>& imv, const std::vector<std::pair<u64, u32>>& pv,
+                            const std::vector<UserRef>& usv, const std::vector<std::pair<u64, HourStat>>& hv) {
+        for (u64 c : cnt) putv(o, c);
         u32 base = 0xFFFFFFFFu;
-        ip.for_each([&](u64, const IpStat& v) { base = std::min(base, v.first_min); });
+        for (auto& e : ipv) base = std::min(base, e.second.first_min);
         if (base == 0xFFFFFFFFu) base = 0;
         putv(o, base);
-        auto ipv = sorted_entries(ip);
         putv(o, ipv.size());
         u64 prev = 0;
         for (auto& [k, v] : ipv) {
             putv(o, k - prev); prev = k;
-            putv(o, v->fails); putv(o, v->invalid); putv(o, v->success);
-            putv(o, v->first_min - base); putv(o, v->last_min - v->first_min);
-            putv(o, v->last_success ? v->last_success - base : 0);
+            putv(o, v.fails); putv(o, v.invalid); putv(o, v.success);
+            putv(o, v.first_min - base); putv(o, v.last_min - v.first_min);
+            putv(o, v.last_success ? v.last_success - base : 0);
         }
-        auto imv = sorted_entries(ipmin);
         putv(o, imv.size());
         prev = 0;
         for (auto& [k, v] : imv) {
             u64 kk = (k & 0xFFFFFFFF00000000ULL) | (u64)((u32)k - base);
-            putv(o, kk - prev); prev = kk; putv(o, *v);
+            putv(o, kk - prev); prev = kk; putv(o, v);
         }
-        auto pv = sorted_entries(pairs);
         putv(o, pv.size());
         prev = 0;
-        for (auto& [k, v] : pv) { putv(o, k - prev); prev = k; putv(o, *v); }
-        putv(o, user.size());
-        user.for_each([&](u64 k, const UserStat& v) {
-            put(o, k); putv(o, v.fails); putv(o, v.success); putv(o, v.name.size()); o.append(v.name);
-        });
-        auto hv = sorted_entries(hour);
+        for (auto& [k, v] : pv) { putv(o, k - prev); prev = k; putv(o, v); }
+        putv(o, usv.size());
+        for (auto& u : usv) { put(o, u.k); putv(o, u.fails); putv(o, u.success); putv(o, u.name->size()); o.append(*u.name); }
         putv(o, hv.size());
         prev = 0;
-        for (auto& [k, v] : hv) { putv(o, k - prev); prev = k; putv(o, v->fails); putv(o, v->success); }
+        for (auto& [k, v] : hv) { putv(o, k - prev); prev = k; putv(o, v.fails); putv(o, v.success); }
+    }
+    template <class V> static std::vector<std::pair<u64, V>> sorted_copy(const FlatMap<V>& m) {
+        std::vector<std::pair<u64, V>> v;
+        v.reserve(m.size());
+        m.for_each([&](u64 k, const V& x) { v.emplace_back(k, x); });
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        return v;
+    }
+    void serialize_compact(std::string& o) const {
+        o.clear();
+        put(o, (u32)0x4C474132);  // "LGA2"
+        u64 cnt[7] = {lines, parsed, ignored, malformed, fails, invalid, success};
+        std::vector<UserRef> usv;
+        usv.reserve(user.size());
+        user.for_each([&](u64 k, const UserStat& v) { usv.push_back({k, v.fails, v.success, &v.name}); });
+        encode_body(o, cnt, sorted_copy(ip), sorted_copy(ipmin), sorted_copy(pairs), usv, sorted_copy(hour));
     }
     void merge_compact(Reader& r) {
         lines += r.var(); parsed += r.var(); ignored += r.var(); malformed += r.var();
@@ -399,6 +423,18 @@ struct alignas(64) Agg {
         Reader r{data, data + n};
         u32 magic = r.get<u32>();
         if (magic == 0x4C474132) { merge_compact(r); return; }
+        if (magic == 0x4C474133) {  // sharded: every section is a compact body
+            u64 k = r.var();
+            for (u64 i = 0; i < k; i++) {
+                u64 len = r.var();
+                if ((u64)(r.e - r.p) < len) throw std::runtime_error("truncated shard section");
+                Reader sr{r.p, r.p + len};
+                merge_compact(sr);
+                r.p += len;
+            }
+            if (r.p != r.e) throw std::runtime_error("trailing bytes in sharded blob");
+            return;
+        }
         if (magic != 0x4C474131) throw std::runtime_error("bad aggregate magic");
         lines += r.get<u64>(); parsed += r.get<u64>(); ignored += r.get<u64>(); malformed += r.get<u64>();
         fails += r.get<u64>(); invalid += r.get<u64>(); success += r.get<u64>();
@@ -422,103 +458,294 @@ struct alignas(64) Agg {
     }
 };
 
+// ------------------------------------------------------------- sharding
+// Part 3: results are hash-partitioned into SHARDS key ranges.  Every map is
+// sharded by the IP it belongs to (ip, (ip,minute), (user,ip) pairs) or by its
+// own key (users, hours), so all data of one IP lives in one shard.  Shards
+// have disjoint keys: they are encoded, merged and finalised independently
+// and in parallel (workers, coordinator merge threads, final report).
+constexpr int SHARDS = 16;
+inline int shard_of(u64 x) { return (int)(mix64(x) >> 60); }
+static_assert(SHARDS == 16, "shard_of() uses the top 4 bits");
+
+#ifdef _OPENMP
+#define LG_PRAGMA(x) _Pragma(#x)
+#else
+#define LG_PRAGMA(x)
+#endif
+
+template <class V, class F>
+inline void sort_combine(std::vector<std::pair<u64, V>>& v, F comb) {
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    size_t w = 0;
+    for (size_t i = 0; i < v.size(); i++) {
+        if (w && v[w - 1].first == v[i].first) comb(v[w - 1].second, v[i].second);
+        else if (w != i) v[w++] = v[i];
+        else w++;
+    }
+    v.resize(w);
+}
+
+struct ShardBuf {
+    std::vector<std::pair<u64, IpStat>> ip;
+    std::vector<std::pair<u64, u32>> im, pr;
+    std::vector<Agg::UserRef> us;
+    std::vector<std::pair<u64, HourStat>> hr;
+    void clear() { ip.clear(); im.clear(); pr.clear(); us.clear(); hr.clear(); }
+};
+
+// Encodes n aggregates of disjoint inputs (e.g. the thread-local maps of one
+// task) as ONE sharded blob "LGA3".  Replaces "tree merge + serial encode":
+//   phase 1 (parallel over inputs): scatter entries into per-shard buckets;
+//   phase 2 (parallel over shards): concatenate, sort, combine equal keys, encode.
+// Buffers are kept between calls, so a long-running worker does not reallocate.
+struct ShardEncoder {
+    std::vector<std::array<ShardBuf, SHARDS>> parts;
+    std::array<ShardBuf, SHARDS> work;
+    std::array<std::string, SHARDS> sec;
+    void encode(const Agg* in, size_t n, int threads, std::string& out) {
+        (void)threads;  // used by the OpenMP pragmas only
+        if (parts.size() < n) parts.resize(n);
+        u64 cnt[7] = {0, 0, 0, 0, 0, 0, 0};
+        for (size_t i = 0; i < n; i++) {
+            const Agg& a = in[i];
+            cnt[0] += a.lines; cnt[1] += a.parsed; cnt[2] += a.ignored; cnt[3] += a.malformed;
+            cnt[4] += a.fails; cnt[5] += a.invalid; cnt[6] += a.success;
+        }
+        LG_PRAGMA(omp parallel for num_threads(threads) schedule(dynamic, 1))
+        for (long long i = 0; i < (long long)n; i++) {
+            auto& P = parts[(size_t)i];
+            for (auto& b : P) b.clear();
+            const Agg& a = in[(size_t)i];
+            a.ip.for_each([&](u64 k, const IpStat& v) { P[shard_of(k)].ip.emplace_back(k, v); });
+            a.ipmin.for_each([&](u64 k, u32 v) { P[shard_of(k >> 32)].im.emplace_back(k, v); });
+            a.pairs.for_each([&](u64 k, u32 v) { P[shard_of(v)].pr.emplace_back(k, v); });
+            a.user.for_each([&](u64 k, const UserStat& v) { P[shard_of(k)].us.push_back({k, v.fails, v.success, &v.name}); });
+            a.hour.for_each([&](u64 k, const HourStat& v) { P[shard_of(k)].hr.emplace_back(k, v); });
+        }
+        LG_PRAGMA(omp parallel for num_threads(threads) schedule(dynamic, 1))
+        for (int s = 0; s < SHARDS; s++) {
+            ShardBuf& W = work[(size_t)s];
+            W.clear();
+            for (size_t i = 0; i < n; i++) {
+                const ShardBuf& b = parts[i][(size_t)s];
+                W.ip.insert(W.ip.end(), b.ip.begin(), b.ip.end());
+                W.im.insert(W.im.end(), b.im.begin(), b.im.end());
+                W.pr.insert(W.pr.end(), b.pr.begin(), b.pr.end());
+                W.us.insert(W.us.end(), b.us.begin(), b.us.end());
+                W.hr.insert(W.hr.end(), b.hr.begin(), b.hr.end());
+            }
+            sort_combine(W.ip, [](IpStat& x, const IpStat& y) { Agg::merge_ip(x, y); });
+            sort_combine(W.im, [](u32& x, u32 y) { x += y; });
+            sort_combine(W.pr, [](u32&, u32) {});
+            sort_combine(W.hr, [](HourStat& x, const HourStat& y) { x.fails += y.fails; x.success += y.success; });
+            std::sort(W.us.begin(), W.us.end(), [](const Agg::UserRef& x, const Agg::UserRef& y) { return x.k < y.k; });
+            size_t w = 0;
+            for (size_t i = 0; i < W.us.size(); i++) {
+                if (w && W.us[w - 1].k == W.us[i].k) {
+                    W.us[w - 1].fails += W.us[i].fails; W.us[w - 1].success += W.us[i].success;
+                    if (W.us[w - 1].name->empty()) W.us[w - 1].name = W.us[i].name;
+                } else W.us[w++] = W.us[i];
+            }
+            W.us.resize(w);
+            const u64 zero[7] = {0, 0, 0, 0, 0, 0, 0};
+            sec[(size_t)s].clear();
+            Agg::encode_body(sec[(size_t)s], s == 0 ? cnt : zero, W.ip, W.im, W.pr, W.us, W.hr);
+        }
+        size_t tot = 16;
+        for (auto& x : sec) tot += x.size() + 10;
+        out.clear();
+        out.reserve(tot);
+        Agg::put(out, (u32)0x4C474133);  // "LGA3"
+        Agg::putv(out, SHARDS);
+        for (auto& x : sec) { Agg::putv(out, x.size()); out += x; }
+    }
+};
+
+// The coordinator's global result: one Agg per shard.
+struct ShardedAgg {
+    std::vector<Agg> sh;
+    ShardedAgg() : sh(SHARDS) {}
+    using Sections = std::vector<std::pair<const char*, size_t>>;
+    static bool split_sections(const char* d, size_t n, Sections& secs) {
+        Agg::Reader r{d, d + n};
+        if (r.get<u32>() != 0x4C474133) return false;
+        u64 k = r.var();
+        if (k != (u64)SHARDS) throw std::runtime_error("shard count mismatch");
+        secs.clear();
+        for (u64 i = 0; i < k; i++) {
+            u64 len = r.var();
+            if ((u64)(r.e - r.p) < len) throw std::runtime_error("truncated shard section");
+            secs.emplace_back(r.p, (size_t)len);
+            r.p += len;
+        }
+        if (r.p != r.e) throw std::runtime_error("trailing bytes in sharded blob");
+        return true;
+    }
+    // Any format (LGA1/LGA2/LGA3) -> LGA3.
+    static void to_sharded(const char* d, size_t n, std::string& out) {
+        Agg tmp;
+        tmp.merge_blob(d, n);
+        ShardEncoder enc;
+        enc.encode(&tmp, 1, 1, out);
+    }
+    void merge_section(int s, const char* p, size_t n) {
+        Agg::Reader r{p, p + n};
+        sh[(size_t)s].merge_compact(r);
+    }
+    void merge_blob(const char* d, size_t n) {  // serial helper
+        Sections secs;
+        std::string conv;
+        if (!split_sections(d, n, secs)) { to_sharded(d, n, conv); split_sections(conv.data(), conv.size(), secs); }
+        for (int s = 0; s < SHARDS; s++) merge_section(s, secs[(size_t)s].first, secs[(size_t)s].second);
+    }
+    u64 lines() const { u64 x = 0; for (auto& a : sh) x += a.lines; return x; }
+};
+
 // ------------------------------------------------- detection + final report
 struct FinalTimes { double sort = 0, detect = 0, format = 0; };
 
-inline std::string build_report(const Agg& a, FinalTimes* ft = nullptr) {
+// Final step over n shards with disjoint keys (n = 1 for lg_seq / lg_par).
+// Per shard, in parallel: distinct users per IP, sort of (ip, minute) counts,
+// sliding-window detection, local top-K.  Then a small global combine.  The
+// orderings use total orders, so the report does not depend on n.
+inline std::string build_report_shards(const Agg* const* sh, int n, FinalTimes* ft = nullptr) {
     double t0 = now_s();
-    // distinct usernames per IP
-    FlatMap<u64> users_per_ip(a.ip.size() + 16);
-    a.pairs.for_each([&](u64, u32 ipv) { users_per_ip[ipv]++; });
-    // (ip, minute) failure counts, sorted by ip then minute
-    std::vector<std::pair<u64, u32>> im;
-    im.reserve(a.ipmin.size());
-    a.ipmin.for_each([&](u64 k, u32 v) { im.emplace_back(k, v); });
+    struct Flag { u32 ip, alert, peak, first_min, last_success; u64 fails, invalid, success, users; };
+    struct TopIp { u32 ip; u64 fails, success, users; };
+    struct ShardOut { std::vector<Flag> flags; std::vector<TopIp> top; std::vector<const UserStat*> users; double sort = 0, detect = 0; };
+    std::vector<ShardOut> so((size_t)n);
+    auto ip_less = [](u64 fx, u32 ix, u64 fy, u32 iy) { return fx != fy ? fx > fy : ix < iy; };
+    auto user_less = [](const UserStat* x, const UserStat* y) { return x->fails != y->fails ? x->fails > y->fails : x->name < y->name; };
+    auto work = [&](int s) {
+        const Agg& a = *sh[s];
+        ShardOut& o = so[(size_t)s];
+        double a0 = now_s();
+        FlatMap<u64> upi(a.ip.size() + 16);  // distinct usernames per IP
+        a.pairs.for_each([&](u64, u32 ipv) { upi[ipv]++; });
+        auto users_of = [&](u32 ipv) { const u64* p = upi.find(ipv); return p ? *p : 0; };
+        std::vector<std::pair<u64, u32>> im;
+        im.reserve(a.ipmin.size());
+        a.ipmin.for_each([&](u64 k, u32 v) { im.emplace_back(k, v); });
 #ifdef LG_PARALLEL_SORT
-    __gnu_parallel::sort(im.begin(), im.end());
-#else
-    std::sort(im.begin(), im.end());
+        if (n == 1) __gnu_parallel::sort(im.begin(), im.end());
+        else
 #endif
-    double t1 = now_s();
-    struct Flag { u32 ip, alert, peak; };
-    std::vector<Flag> flags;
-    size_t i = 0;
-    while (i < im.size()) {
-        u32 ipv = (u32)(im[i].first >> 32);
-        size_t j = i;
-        while (j < im.size() && (u32)(im[j].first >> 32) == ipv) j++;
-        // sliding window over minutes (m-WINDOW, m]
-        u64 sum = 0; size_t lo = i; u32 alert = 0xFFFFFFFFu, peak = 0;
-        for (size_t k = i; k < j; k++) {
-            u32 m = (u32)im[k].first;
-            sum += im[k].second;
-            while ((u32)im[lo].first + WINDOW_MIN <= m) { sum -= im[lo].second; lo++; }
-            if (sum >= THRESHOLD && alert == 0xFFFFFFFFu) alert = m;
-            if (sum > peak) peak = (u32)sum;
+            std::sort(im.begin(), im.end());
+        double a1 = now_s();
+        size_t i = 0;
+        while (i < im.size()) {
+            u32 ipv = (u32)(im[i].first >> 32);
+            size_t j = i;
+            while (j < im.size() && (u32)(im[j].first >> 32) == ipv) j++;
+            // sliding window over minutes (m-WINDOW, m]
+            u64 sum = 0; size_t lo = i; u32 alert = 0xFFFFFFFFu, peak = 0;
+            for (size_t k = i; k < j; k++) {
+                u32 m = (u32)im[k].first;
+                sum += im[k].second;
+                while ((u32)im[lo].first + WINDOW_MIN <= m) { sum -= im[lo].second; lo++; }
+                if (sum >= THRESHOLD && alert == 0xFFFFFFFFu) alert = m;
+                if (sum > peak) peak = (u32)sum;
+            }
+            if (alert != 0xFFFFFFFFu) {
+                const IpStat* st = a.ip.find(ipv);
+                o.flags.push_back({ipv, alert, peak, st->first_min, st->last_success, st->fails, st->invalid, st->success, users_of(ipv)});
+            }
+            i = j;
         }
-        if (alert != 0xFFFFFFFFu) flags.push_back({ipv, alert, peak});
-        i = j;
+        o.top.reserve(a.ip.size());
+        a.ip.for_each([&](u64 k, const IpStat& v) { o.top.push_back({(u32)k, v.fails, v.success, 0}); });
+        size_t kt = std::min<size_t>((size_t)TOP_K, o.top.size());
+        std::partial_sort(o.top.begin(), o.top.begin() + (long)kt, o.top.end(),
+                          [&](const TopIp& x, const TopIp& y) { return ip_less(x.fails, x.ip, y.fails, y.ip); });
+        o.top.resize(kt);
+        for (auto& t : o.top) t.users = users_of(t.ip);
+        a.user.for_each([&](u64, const UserStat& v) { o.users.push_back(&v); });
+        size_t ku = std::min<size_t>((size_t)TOP_K, o.users.size());
+        std::partial_sort(o.users.begin(), o.users.begin() + (long)ku, o.users.end(), user_less);
+        o.users.resize(ku);
+        o.sort = a1 - a0;
+        o.detect = now_s() - a1;
+    };
+    if (n > 1) {
+        LG_PRAGMA(omp parallel for schedule(dynamic, 1))
+        for (int s = 0; s < n; s++) work(s);
+    } else if (n == 1) work(0);
+    double t1 = now_s();
+
+    u64 lines = 0, parsed = 0, ignored = 0, malformed = 0, fails = 0, invalid = 0, success = 0, nip = 0, nuser = 0, npairs = 0;
+    std::vector<Flag> flags;
+    std::vector<TopIp> top;
+    std::vector<const UserStat*> us;
+    std::vector<std::pair<u64, HourStat>> hrs;
+    for (int s = 0; s < n; s++) {
+        const Agg& a = *sh[s];
+        lines += a.lines; parsed += a.parsed; ignored += a.ignored; malformed += a.malformed;
+        fails += a.fails; invalid += a.invalid; success += a.success;
+        nip += a.ip.size(); nuser += a.user.size(); npairs += a.pairs.size();
+        flags.insert(flags.end(), so[(size_t)s].flags.begin(), so[(size_t)s].flags.end());
+        top.insert(top.end(), so[(size_t)s].top.begin(), so[(size_t)s].top.end());
+        us.insert(us.end(), so[(size_t)s].users.begin(), so[(size_t)s].users.end());
+        a.hour.for_each([&](u64 k, const HourStat& v) { hrs.emplace_back(k, v); });
     }
-    double t2 = now_s();
-    auto users_of = [&](u32 ipv) { const u64* p = users_per_ip.find(ipv); return p ? *p : 0; };
-    std::sort(flags.begin(), flags.end(), [&](const Flag& x, const Flag& y) {
-        u64 fx = a.ip.find(x.ip)->fails, fy = a.ip.find(y.ip)->fails;
-        return fx != fy ? fx > fy : x.ip < y.ip;
-    });
+    std::sort(flags.begin(), flags.end(), [&](const Flag& x, const Flag& y) { return ip_less(x.fails, x.ip, y.fails, y.ip); });
+    std::sort(top.begin(), top.end(), [&](const TopIp& x, const TopIp& y) { return ip_less(x.fails, x.ip, y.fails, y.ip); });
+    std::sort(us.begin(), us.end(), user_less);
+    std::sort(hrs.begin(), hrs.end(), [](auto& x, auto& y) { return x.first < y.first; });
+    auto is_crit = [](const Flag& f) { return f.last_success && f.last_success - 1 >= f.alert; };
     size_t critical = 0;
-    for (auto& f : flags) { const IpStat* s = a.ip.find(f.ip); if (s->last_success && s->last_success - 1 >= f.alert) critical++; }
+    for (auto& f : flags) critical += is_crit(f);
 
     std::string out;
     out.reserve(1 << 20);
     char b[512];
     out += "LOGGUARD-REPORT v1\n";
     snprintf(b, sizeof b, "window_minutes=%u threshold=%u spray_users=%llu\n", WINDOW_MIN, THRESHOLD, (unsigned long long)SPRAY_USERS); out += b;
-    snprintf(b, sizeof b, "lines=%llu parsed=%llu ignored=%llu malformed=%llu\n", (unsigned long long)a.lines, (unsigned long long)a.parsed, (unsigned long long)a.ignored, (unsigned long long)a.malformed); out += b;
-    snprintf(b, sizeof b, "failed=%llu failed_invalid_user=%llu accepted=%llu\n", (unsigned long long)a.fails, (unsigned long long)a.invalid, (unsigned long long)a.success); out += b;
-    snprintf(b, sizeof b, "distinct_ips=%llu distinct_usernames=%llu ip_user_pairs=%llu\n", (unsigned long long)a.ip.size(), (unsigned long long)a.user.size(), (unsigned long long)a.pairs.size()); out += b;
+    snprintf(b, sizeof b, "lines=%llu parsed=%llu ignored=%llu malformed=%llu\n", (unsigned long long)lines, (unsigned long long)parsed, (unsigned long long)ignored, (unsigned long long)malformed); out += b;
+    snprintf(b, sizeof b, "failed=%llu failed_invalid_user=%llu accepted=%llu\n", (unsigned long long)fails, (unsigned long long)invalid, (unsigned long long)success); out += b;
+    snprintf(b, sizeof b, "distinct_ips=%llu distinct_usernames=%llu ip_user_pairs=%llu\n", (unsigned long long)nip, (unsigned long long)nuser, (unsigned long long)npairs); out += b;
     snprintf(b, sizeof b, "flagged_ips=%llu critical=%llu\n", (unsigned long long)flags.size(), (unsigned long long)critical); out += b;
     out += "[FLAGGED] ip|failed|invalid_user|accepted|distinct_users|first_seen|first_alert|peak_window|severity|tags\n";
     for (auto& f : flags) {
-        const IpStat* s = a.ip.find(f.ip);
-        u64 nu = users_of(f.ip);
-        bool crit = s->last_success && s->last_success - 1 >= f.alert;
         snprintf(b, sizeof b, "%s|%llu|%llu|%llu|%llu|%s|%s|%u|%s|%s\n", ip_to_str(f.ip).c_str(),
-                 (unsigned long long)s->fails, (unsigned long long)s->invalid, (unsigned long long)s->success,
-                 (unsigned long long)nu, minute_to_iso(s->first_min).c_str(), minute_to_iso(f.alert).c_str(), f.peak,
-                 crit ? "CRITICAL" : "HIGH", nu >= SPRAY_USERS ? "SPRAY" : "-");
+                 (unsigned long long)f.fails, (unsigned long long)f.invalid, (unsigned long long)f.success,
+                 (unsigned long long)f.users, minute_to_iso(f.first_min).c_str(), minute_to_iso(f.alert).c_str(), f.peak,
+                 is_crit(f) ? "CRITICAL" : "HIGH", f.users >= SPRAY_USERS ? "SPRAY" : "-");
         out += b;
     }
-    // top IPs by failures
-    std::vector<std::pair<u32, const IpStat*>> ips;
-    ips.reserve(a.ip.size());
-    a.ip.for_each([&](u64 k, const IpStat& v) { ips.emplace_back((u32)k, &v); });
-    std::sort(ips.begin(), ips.end(), [](auto& x, auto& y) { return x.second->fails != y.second->fails ? x.second->fails > y.second->fails : x.first < y.first; });
     out += "[TOP_IPS_BY_FAILURES] rank|ip|failed|accepted|distinct_users\n";
-    for (int r = 0; r < TOP_K && r < (int)ips.size(); r++) {
-        snprintf(b, sizeof b, "%d|%s|%llu|%llu|%llu\n", r + 1, ip_to_str(ips[r].first).c_str(), (unsigned long long)ips[r].second->fails,
-                 (unsigned long long)ips[r].second->success, (unsigned long long)users_of(ips[r].first));
+    for (int r = 0; r < TOP_K && r < (int)top.size(); r++) {
+        snprintf(b, sizeof b, "%d|%s|%llu|%llu|%llu\n", r + 1, ip_to_str(top[(size_t)r].ip).c_str(), (unsigned long long)top[(size_t)r].fails,
+                 (unsigned long long)top[(size_t)r].success, (unsigned long long)top[(size_t)r].users);
         out += b;
     }
-    std::vector<const UserStat*> us;
-    a.user.for_each([&](u64, const UserStat& v) { us.push_back(&v); });
-    std::sort(us.begin(), us.end(), [](auto x, auto y) { return x->fails != y->fails ? x->fails > y->fails : x->name < y->name; });
     out += "[TOP_TARGETED_USERNAMES] rank|username|failed|accepted\n";
     for (int r = 0; r < TOP_K && r < (int)us.size(); r++) {
-        snprintf(b, sizeof b, "%d|%s|%llu|%llu\n", r + 1, us[r]->name.c_str(), (unsigned long long)us[r]->fails, (unsigned long long)us[r]->success);
+        snprintf(b, sizeof b, "%d|%s|%llu|%llu\n", r + 1, us[(size_t)r]->name.c_str(), (unsigned long long)us[(size_t)r]->fails, (unsigned long long)us[(size_t)r]->success);
         out += b;
     }
-    std::vector<std::pair<u64, HourStat>> hrs;
-    a.hour.for_each([&](u64 k, const HourStat& v) { hrs.emplace_back(k, v); });
-    std::sort(hrs.begin(), hrs.end(), [](auto& x, auto& y) { return x.first < y.first; });
     out += "[HOURLY] hour|failed|accepted\n";
     for (auto& h : hrs) {
         snprintf(b, sizeof b, "%s|%llu|%llu\n", minute_to_iso((u32)(h.first * 60)).substr(0, 13).c_str(),
                  (unsigned long long)h.second.fails, (unsigned long long)h.second.success);
         out += b;
     }
-    double t3 = now_s();
-    if (ft) { ft->sort = t1 - t0; ft->detect = t2 - t1; ft->format = t3 - t2; }
+    double t2 = now_s();
+    if (ft) {
+        if (n == 1) { ft->sort = so[0].sort; ft->detect = so[0].detect; }
+        else { ft->sort = t1 - t0; ft->detect = 0; }
+        ft->format = t2 - t1;
+    }
     return out;
+}
+inline std::string build_report(const Agg& a, FinalTimes* ft = nullptr) {
+    const Agg* p = &a;
+    return build_report_shards(&p, 1, ft);
+}
+inline std::string build_report(const ShardedAgg& g, FinalTimes* ft = nullptr) {
+    std::vector<const Agg*> p;
+    for (auto& a : g.sh) p.push_back(&a);
+    return build_report_shards(p.data(), (int)p.size(), ft);
 }
 
 inline void write_file(const std::string& path, const std::string& data) {

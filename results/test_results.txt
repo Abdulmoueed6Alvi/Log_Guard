@@ -41,14 +41,21 @@ PASS  dist 12M 3 worker(s), 64 MB tasks == lg_seq
 PASS  dist 12M 3 workers, 1 MB tasks == lg_seq 
 PASS  dist 12M 3 workers, 16 MB tasks == lg_seq 
 PASS  dist 12M shipped input == lg_seq 
-PASS  fault: kill w1 at 0.5s == lg_seq reassigned=2
-PASS  fault: kill w2 at 1.0s == lg_seq reassigned=2
-PASS  fault: kill w3 at 1.5s == lg_seq reassigned=2
+PASS  dist 12M 3 workers, compact (unsharded) results == lg_seq 
+PASS  dist 12M 3 workers, raw (unsharded) results == lg_seq 
+PASS  dist 12M 3 workers, 1 coordinator merge thread(s) == lg_seq 
+PASS  dist 12M 3 workers, 8 coordinator merge thread(s) == lg_seq 
+PASS  fault: kill w1 at 0.3s == lg_seq reassigned=2
+PASS  fault: kill w2 at 0.6s == lg_seq reassigned=2
+PASS  fault: kill w3 at 0.9s == lg_seq reassigned=2
 PASS  fault: w2 crashes on its 4th task == lg_seq 
-PASS  fault: w3 freezes (heartbeat timeout) == lg_seq 
+PASS  fault: w3 freezes, suspected and its tasks re-executed == lg_seq reissued=2
+PASS  fault: w3 freezes, suspicion off (heartbeat timeout) == lg_seq 
 PASS  fault: two of three workers crash == lg_seq 
-PASS  fault: straggler + speculative execution == lg_seq spec=2 dup=1
+PASS  fault: straggler + speculative execution == lg_seq spec=1 dup=0
 PASS  fault: killed worker restarts and rejoins == lg_seq 
-PASS  fault: coordinator crash + --resume from checkpoint == lg_seq 
+PASS  fault: coordinator crash + --resume from WAL == lg_seq 
+PASS  fault: coordinator crash, torn WAL tail + --resume == lg_seq 
+PASS  fault: coordinator crash + --resume from snapshot == lg_seq 
 
-52/52 tests passed
+59/59 tests passed

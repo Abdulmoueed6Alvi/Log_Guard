@@ -9,21 +9,33 @@
 //   re-executed by survivors.  Results are merged exactly once per task id
 //   (duplicates from speculation / late workers are discarded), so the final
 //   output equals the sequential baseline.
+// * Suspicion: a worker silent for --suspect-after seconds (default 1 s, i.e.
+//   4 missed heartbeats) is SUSPECTED: it gets no new work and its in-flight
+//   tasks are re-executed elsewhere at once, before it is declared dead at
+//   --hb-timeout.  A false suspicion only costs a duplicate (discarded) result.
 // * Optional speculative execution of stragglers and coordinator
-//   checkpoint/restart (--checkpoint FILE --checkpoint-every K --resume).
-// * A separate merge thread folds results into the global aggregate while
-//   the network loop keeps serving workers (pipelining).
+//   checkpoint/restart (--checkpoint FILE --checkpoint-every K --resume):
+//   write-ahead log of accepted results (default) or whole-aggregate snapshots
+//   (--checkpoint-mode snapshot, the earlier method).
+// * --merge-threads M threads fold the sharded results into the global
+//   aggregate while the network loop keeps serving workers (pipelining).
 //
 // Usage: lg_coord --data auth.log --port 5555 --expect 3 --out report.txt
 //        [--bind 0.0.0.0] [--task-mb 64] [--inflight 2] [--hb-timeout 3]
 //        [--ship] [--speculate] [--checkpoint ck.bin --checkpoint-every 8 [--resume]]
-//        [--json stats.json] [--ingress-mbps 117]
+//        [--json stats.json] [--ingress-mbps 117] [--merge-threads 4] [--suspect-after 1]
+//        [--checkpoint-mode wal|snapshot]
+#include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <thread>
 #include "net.hpp"
+#ifdef _WIN32
+#include <io.h>
+#endif
 
 using namespace lg;
 
@@ -39,52 +51,156 @@ struct Task {
 };
 struct WorkerC {
     int id = 0; sock_t s = LG_BADSOCK; std::string name; int threads = 0; u64 local_size = 0;
-    bool alive = true; double last_seen = 0, joined = 0;
+    bool alive = true, suspected = false; double last_seen = 0, joined = 0, t_suspect = -1;
     std::vector<int> inflight;
     u64 tasks_done = 0, bytes_in = 0, bytes_out = 0, lines = 0;
     double compute = 0, send = 0, wait = 0, task_compute = 0;
 };
-struct FailEvent { double t; int worker; std::string name, reason; int requeued; double t_recovered = -1; std::vector<int> tasks; };
+struct FailEvent { double t; int worker; std::string name, reason; int requeued; double t_recovered = -1; std::vector<int> tasks; double t_suspect = -1; };
 
-// --------------------------------------------------------------- merge thread
+// ------------------------------------------------------- merge + checkpoint
+// Accepted results are appended to `log` (in arrival order).  M merge threads
+// walk the log; thread j merges shard sections j, j+M, ... of every result
+// into the global ShardedAgg, so the threads never touch the same shard and
+// need no locks on the aggregate.  A result counts as merged when all M
+// threads have processed it.  In WAL mode one more thread appends every
+// accepted result to a write-ahead log (checkpoint by logging, not by
+// snapshotting the whole aggregate).
+struct Item {
+    int id = 0;
+    bool replayed = false;  // came from the WAL on --resume: do not log again
+    std::string blob, conv;
+    ShardedAgg::Sections secs;
+    std::once_flag once;
+    std::atomic<int> mleft{0}, refs{0};
+};
+
+static u64 checksum64(const char* p, size_t n) {
+    u64 h = 0x6A09E667F3BCC909ULL ^ (u64)n;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) { u64 w; memcpy(&w, p + i, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ULL; h ^= h >> 29; }
+    for (; i < n; i++) h = (h ^ (u8)p[i]) * 0x100000001B3ULL;
+    return mix64(h);
+}
+static void sync_file(FILE* f) {
+    fflush(f);
+#ifdef _WIN32
+    _commit(_fileno(f));
+#else
+    fsync(fileno(f));
+#endif
+}
+static void truncate_file(FILE* f, u64 len) {
+#ifdef _WIN32
+    _chsize_s(_fileno(f), (long long)len);
+#else
+    if (ftruncate(fileno(f), (off_t)len) != 0) perror("ftruncate");
+#endif
+}
+constexpr u32 WAL_HEAD = 0x48574C47, WAL_REC = 0x5257474C, SNAP_MAGIC = 0x4C47434B;
+
 struct Merger {
     std::mutex mu;
     std::condition_variable cv;
-    std::deque<std::pair<int, std::string>> q;
+    std::vector<std::shared_ptr<Item>> log;
     bool closing = false;
-    Agg global;
+    ShardedAgg global;
+    int M = 4;
+    std::vector<std::thread> th;
+    std::vector<double> busy;
     std::vector<int> merged;
-    double busy = 0, ck_time = 0;
-    int ck_count = 0;
-    std::string ck_path; int ck_every = 0; u64 size = 0, task_bytes = 0; u32 ntasks = 0;
-    std::thread th;
+    std::string ck_path, ck_mode = "wal";
+    int ck_every = 0;
+    u64 size = 0, task_bytes = 0; u32 ntasks = 0;
+    double ck_time = 0; int ck_count = 0; u64 wal_bytes = 0; int wal_syncs = 0;
+    FILE* wal = nullptr;
+    std::thread walth;
 
-    void start() { th = std::thread([this] { run(); }); }
-    void push(int id, std::string&& blob) { std::lock_guard<std::mutex> g(mu); q.emplace_back(id, std::move(blob)); cv.notify_one(); }
-    void finish() { { std::lock_guard<std::mutex> g(mu); closing = true; cv.notify_one(); } th.join(); }
-    void run() {
-        for (;;) {
-            std::pair<int, std::string> item;
-            {
-                std::unique_lock<std::mutex> g(mu);
-                cv.wait(g, [&] { return closing || !q.empty(); });
-                if (q.empty()) return;
-                item = std::move(q.front());
-                q.pop_front();
-            }
+    void start() {
+        busy.assign((size_t)M, 0.0);
+        for (int j = 0; j < M; j++) th.emplace_back([this, j] { run(j); });
+        if (wal) walth = std::thread([this] { wal_run(); });
+    }
+    void push(int id, std::string&& blob, bool replayed = false) {
+        auto it = std::make_shared<Item>();
+        it->id = id; it->replayed = replayed; it->blob = std::move(blob);
+        it->mleft = M; it->refs = M + (wal ? 1 : 0);
+        std::lock_guard<std::mutex> g(mu);
+        log.push_back(std::move(it));
+        cv.notify_all();
+    }
+    void finish() {
+        { std::lock_guard<std::mutex> g(mu); closing = true; cv.notify_all(); }
+        for (auto& t : th) t.join();
+        if (walth.joinable()) walth.join();
+    }
+    std::shared_ptr<Item> next(size_t& cur) {
+        std::unique_lock<std::mutex> g(mu);
+        cv.wait(g, [&] { return closing || cur < log.size(); });
+        if (cur >= log.size()) return nullptr;
+        return log[cur++];
+    }
+    static void release(Item& it) {
+        if (--it.refs == 0) { std::string().swap(it.blob); std::string().swap(it.conv); }
+    }
+    void run(int j) {
+        size_t cur = 0;
+        while (auto it = next(cur)) {
             double t0 = now_s();
-            global.merge_blob(item.second.data(), item.second.size());
-            merged.push_back(item.first);
-            busy += now_s() - t0;
-            if (!ck_path.empty() && ck_every > 0 && merged.size() % (size_t)ck_every == 0 && merged.size() < ntasks) write_checkpoint();
+            std::call_once(it->once, [&] {
+                if (!ShardedAgg::split_sections(it->blob.data(), it->blob.size(), it->secs)) {  // raw / compact result
+                    ShardedAgg::to_sharded(it->blob.data(), it->blob.size(), it->conv);
+                    ShardedAgg::split_sections(it->conv.data(), it->conv.size(), it->secs);
+                }
+            });
+            for (int s = j; s < SHARDS; s += M) global.merge_section(s, it->secs[(size_t)s].first, it->secs[(size_t)s].second);
+            busy[(size_t)j] += now_s() - t0;
+            if (--it->mleft == 0) {
+                size_t nm;
+                { std::lock_guard<std::mutex> g(mu); merged.push_back(it->id); nm = merged.size(); }
+                if (ck_mode == "snapshot" && !ck_path.empty() && ck_every > 0 && nm % (size_t)ck_every == 0 && nm < ntasks)
+                    write_snapshot();  // M == 1 in snapshot mode, so the aggregate is quiescent here
+            }
+            release(*it);
         }
     }
-    void write_checkpoint() {
+    // WAL record: magic, task id, length, result blob, checksum.  fflush after
+    // every record (survives a coordinator process crash); fsync every
+    // --checkpoint-every records (survives power loss).
+    void wal_run() {
+        size_t cur = 0;
+        int since = 0;
+        while (auto it = next(cur)) {
+            if (!it->replayed) {
+                double t0 = now_s();
+                Writer h;
+                h.put(WAL_REC).put((u32)it->id).put((u64)it->blob.size());
+                u64 cs = checksum64(it->blob.data(), it->blob.size());
+                fwrite(h.s.data(), 1, h.s.size(), wal);
+                fwrite(it->blob.data(), 1, it->blob.size(), wal);
+                fwrite(&cs, sizeof cs, 1, wal);
+                fflush(wal);
+                wal_bytes += h.s.size() + it->blob.size() + sizeof cs;
+                ck_count++;
+                if (ck_every > 0 && ++since >= ck_every) { sync_file(wal); wal_syncs++; since = 0; }
+                ck_time += now_s() - t0;
+            }
+            release(*it);
+        }
+        double t0 = now_s();
+        sync_file(wal);
+        fclose(wal);
+        wal = nullptr;
+        ck_time += now_s() - t0;
+    }
+    // Old method (kept for comparison): serialise the whole aggregate.
+    void write_snapshot() {
         double t0 = now_s();
         std::string blob;
-        global.serialize(blob);
+        ShardEncoder enc;
+        enc.encode(global.sh.data(), global.sh.size(), 1, blob);
         Writer w;
-        w.put((u32)0x4C47434B).put(size).put(task_bytes).put(ntasks).put((u32)merged.size());
+        w.put(SNAP_MAGIC).put(size).put(task_bytes).put(ntasks).put((u32)merged.size());
         for (int id : merged) w.put((u32)id);
         w.put((u64)blob.size());
         std::string tmp = ck_path + ".tmp";
@@ -101,21 +217,27 @@ struct Merger {
 #endif
         ck_time += now_s() - t0;
         ck_count++;
-        CLOG("checkpoint %d written: %zu/%u tasks merged, %.1f MB, %.3f s", ck_count, merged.size(), ntasks,
+        CLOG("snapshot checkpoint %d written: %zu/%u tasks merged, %.1f MB, %.3f s", ck_count, merged.size(), ntasks,
              (w.s.size() + blob.size()) / 1e6, now_s() - t0);
     }
 };
 
-static bool load_checkpoint(const std::string& path, Merger& m, std::vector<Task>& tasks) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return false;
+static std::string read_all(const std::string& path) {
     std::string all;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return all;
     char buf[1 << 16];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
     fclose(f);
+    return all;
+}
+
+static bool load_snapshot(const std::string& path, Merger& m, std::vector<Task>& tasks) {
+    std::string all = read_all(path);
+    if (all.empty()) return false;
     PReader r(all);
-    if (r.get<u32>() != 0x4C47434B) throw std::runtime_error("bad checkpoint");
+    if (r.get<u32>() != SNAP_MAGIC) throw std::runtime_error("bad checkpoint");
     u64 size = r.get<u64>(), tb = r.get<u64>();
     u32 nt = r.get<u32>(), nm = r.get<u32>();
     if (size != m.size || tb != m.task_bytes || nt != m.ntasks) throw std::runtime_error("checkpoint does not match this job");
@@ -123,6 +245,57 @@ static bool load_checkpoint(const std::string& path, Merger& m, std::vector<Task
     u64 bl = r.get<u64>();
     m.global.merge_blob(all.data() + r.p, (size_t)bl);
     return true;
+}
+
+// Opens the WAL for appending.  With resume: replays every complete record
+// (torn or corrupt tail records are dropped and the file is cut there), marks
+// those tasks done and queues their results for merging.  Returns #replayed.
+static size_t open_wal(Merger& m, std::vector<Task>& tasks, bool resume) {
+    std::vector<std::pair<int, std::string>> recs;
+    u64 valid_end = 0;
+    if (resume) {
+        std::string all = read_all(m.ck_path);
+        PReader r(all);
+        try {
+            if (all.size() >= 24 && r.get<u32>() == WAL_HEAD) {
+                u64 size = r.get<u64>(), tb = r.get<u64>();
+                u32 nt = r.get<u32>();
+                if (size != m.size || tb != m.task_bytes || nt != m.ntasks) throw std::runtime_error("WAL does not match this job");
+                valid_end = r.p;
+                for (;;) {
+                    if (all.size() - r.p < 16) break;
+                    if (r.get<u32>() != WAL_REC) break;
+                    u32 id = r.get<u32>();
+                    u64 len = r.get<u64>();
+                    if (all.size() - r.p < len + 8 || id >= nt) break;
+                    const char* blob = all.data() + r.p;
+                    u64 cs;
+                    memcpy(&cs, blob + len, 8);
+                    if (cs != checksum64(blob, (size_t)len)) break;
+                    r.p += (size_t)len + 8;
+                    valid_end = r.p;
+                    if (!tasks[id].done) { tasks[id].done = true; recs.emplace_back((int)id, std::string(blob, (size_t)len)); }
+                }
+            }
+        } catch (std::runtime_error& e) {
+            if (std::string(e.what()).find("WAL does not match") != std::string::npos) throw;
+        }
+    }
+    if (valid_end) {
+        m.wal = fopen(m.ck_path.c_str(), "r+b");
+        if (!m.wal) throw std::runtime_error("cannot reopen WAL");
+        truncate_file(m.wal, valid_end);
+        fseek(m.wal, 0, SEEK_END);
+    } else {
+        m.wal = fopen(m.ck_path.c_str(), "wb");
+        if (!m.wal) throw std::runtime_error("cannot create WAL");
+        Writer h;
+        h.put(WAL_HEAD).put(m.size).put(m.task_bytes).put(m.ntasks);
+        fwrite(h.s.data(), 1, h.s.size(), m.wal);
+        fflush(m.wal);
+    }
+    for (auto& [id, blob] : recs) m.push(id, std::move(blob), true);
+    return recs.size();
 }
 
 int main(int argc, char** argv) {
@@ -144,19 +317,28 @@ int main(int argc, char** argv) {
 
     std::vector<Task> tasks;
     for (u64 b = 0; b < size; b += task_bytes) { Task t; t.b = b; t.e = std::min(size, b + task_bytes); tasks.push_back(t); }
+    double suspect_after = a.dbl("--suspect-after", 1.0);  // 0 = off
     Merger m;
     m.size = size; m.task_bytes = task_bytes; m.ntasks = (u32)tasks.size();
     m.ck_path = a.get("--checkpoint", ""); m.ck_every = (int)a.num("--checkpoint-every", 0);
+    m.ck_mode = a.get("--checkpoint-mode", "wal");
+    if (m.ck_mode != "wal" && m.ck_mode != "snapshot") { CLOG("unknown --checkpoint-mode"); return 1; }
+    m.M = std::max(1, (int)a.num("--merge-threads", 4));
+    if (!m.ck_path.empty() && m.ck_mode == "snapshot") m.M = 1;  // snapshot needs a quiescent aggregate
     size_t done_count = 0;
     double t_resume = 0;
-    if (a.has("--resume") && !m.ck_path.empty()) {
+    bool resume = a.has("--resume") && !m.ck_path.empty();
+    try {
         double r0 = now_s();
-        if (load_checkpoint(m.ck_path, m, tasks)) {
-            done_count = m.merged.size();
-            t_resume = now_s() - r0;
-            CLOG("resumed from checkpoint: %zu/%zu tasks already merged (load %.3f s)", done_count, tasks.size(), t_resume);
+        if (!m.ck_path.empty() && m.ck_mode == "wal") {
+            size_t n = open_wal(m, tasks, resume);
+            if (resume) CLOG("resumed from WAL: %zu/%zu task results replayed", n, tasks.size());
+        } else if (resume && load_snapshot(m.ck_path, m, tasks)) {
+            CLOG("resumed from snapshot: %zu/%zu tasks already merged", m.merged.size(), tasks.size());
         }
-    }
+        for (auto& t : tasks) done_count += t.done;
+        t_resume = now_s() - r0;
+    } catch (std::exception& e) { CLOG("checkpoint error: %s", e.what()); return 1; }
     CLOG("input %s: %.1f MB, %zu tasks of %llu MB, mode=%s, inflight=%d, hb-timeout=%.1fs%s", data.c_str(), size / 1e6,
          tasks.size(), (unsigned long long)(task_bytes >> 20), ship ? "ship" : "replicated", inflight, hb_timeout,
          speculate ? ", speculation on" : "");
@@ -168,7 +350,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<FileSource> shipsrc;
     if (ship) shipsrc.reset(new FileSource(data));
     double t_send = 0, t_recv = 0;
-    u64 dup_results = 0, spec_launched = 0, reassigned = 0;
+    u64 dup_results = 0, spec_launched = 0, reassigned = 0, suspects = 0, orphan_reissued = 0;
     std::vector<double> durations;
     bool started = false;
     double t_start = 0;
@@ -179,13 +361,17 @@ int main(int argc, char** argv) {
         if (!w.alive) return;
         w.alive = false;
         LG_CLOSESOCK(w.s);
-        FailEvent fe{now_s() - t_start, w.id, w.name, reason, 0, -1, {}};
+        FailEvent fe{now_s() - t_start, w.id, w.name, reason, 0, -1, {}, w.suspected ? w.t_suspect : -1};
         for (int id : w.inflight) {
             Task& t = tasks[(size_t)id];
             t.runners.erase(std::remove(t.runners.begin(), t.runners.end(), w.id), t.runners.end());
-            if (!t.done && t.runners.empty()) { fe.requeued++; fe.tasks.push_back(id); reassigned++; }
+            if (t.done) continue;
+            fe.tasks.push_back(id);  // recovered when all of these are done
+            if (t.runners.empty()) { fe.requeued++; reassigned++; }
         }
+        if (fe.tasks.empty()) fe.t_recovered = fe.t;  // already re-executed after the suspicion
         w.inflight.clear();
+        w.suspected = false;
         CLOG("FAILURE DETECTED: worker %d (%s) %s; %d in-flight task(s) re-queued; %d worker(s) alive", w.id, w.name.c_str(),
              reason, fe.requeued, alive_count());
         fails.push_back(fe);
@@ -294,7 +480,23 @@ int main(int argc, char** argv) {
             }
         }
         now = now_s();
-        for (auto& w : W) if (w.alive && now - w.last_seen > hb_timeout) mark_dead(w, "heartbeat timeout");
+        bool any_suspected = false;
+        for (auto& w : W) {
+            if (!w.alive) continue;
+            double silent = now - w.last_seen;
+            if (silent > hb_timeout) { mark_dead(w, "heartbeat timeout"); continue; }
+            if (suspect_after > 0 && silent > suspect_after) {
+                if (!w.suspected) {
+                    w.suspected = true; w.t_suspect = started ? now - t_start : 0; suspects++;
+                    CLOG("worker %d (%s) SUSPECTED: silent for %.2f s; its %zu in-flight task(s) will be re-executed", w.id,
+                         w.name.c_str(), silent, w.inflight.size());
+                }
+            } else if (w.suspected) {
+                w.suspected = false;
+                CLOG("worker %d (%s) is responsive again", w.id, w.name.c_str());
+            }
+            any_suspected = any_suspected || w.suspected;
+        }
         if (!started) {
             if (alive_count() < expect) continue;
             started = true;
@@ -302,9 +504,23 @@ int main(int argc, char** argv) {
             CLOG("%d worker(s) connected - job started", alive_count());
         }
         // ---- scheduling: fill every alive worker up to `inflight` tasks
+        auto orphaned = [&](const Task& t) {  // every runner of the task is suspected
+            if (t.done || t.runners.empty()) return false;
+            for (int r : t.runners) if (!W[(size_t)r].suspected) return false;
+            return true;
+        };
         for (auto& w : W) {
-            while (w.alive && (int)w.inflight.size() < inflight) {
+            while (w.alive && !w.suspected && (int)w.inflight.size() < inflight) {
                 int pick = -1;
+                if (any_suspected)
+                    for (size_t i = 0; i < tasks.size(); i++)
+                        if (orphaned(tasks[i])) {
+                            pick = (int)i; orphan_reissued++;
+                            CLOG("re-executing task %d of a suspected worker on %s", pick, w.name.c_str());
+                            send_task(w, pick);
+                            break;
+                        }
+                if (pick >= 0) continue;
                 for (size_t i = next_pending_hint; i < tasks.size(); i++)
                     if (!tasks[i].done && tasks[i].runners.empty()) { pick = (int)i; break; }
                 if (pick < 0)
@@ -345,11 +561,13 @@ int main(int argc, char** argv) {
     double t_final = now_s() - f0;
     double t_total = now_s() - t_start;
     CLOG("done: %zu tasks, %llu lines, total %.3f s (distributed phase %.3f s, merge-tail %.3f s, finalize %.3f s)",
-         tasks.size(), (unsigned long long)m.global.lines, t_total, t_dist, t_after_merge - t_dist, t_final);
+         tasks.size(), (unsigned long long)m.global.lines(), t_total, t_dist, t_after_merge - t_dist, t_final);
 
     // ---------------------------------------------------------- JSON stats
     std::string js;
     char b[2048];
+    double merge_busy_max = 0, merge_busy_sum = 0;
+    for (double x : m.busy) { merge_busy_max = std::max(merge_busy_max, x); merge_busy_sum += x; }
     double sum_comp = 0; u64 bin = 0, bout = 0;
     for (auto& w : W) { sum_comp += w.task_compute; bin += w.bytes_in; bout += w.bytes_out; }
     snprintf(b, sizeof b,
@@ -357,11 +575,15 @@ int main(int argc, char** argv) {
              "\"lines\":%llu,\"t_total\":%.4f,\"t_dist\":%.4f,\"t_merge_tail\":%.4f,\"t_merge_busy\":%.4f,\"t_finalize\":%.4f,"
              "\"t_sort\":%.4f,\"t_coord_send\":%.4f,\"t_coord_recv\":%.4f,\"sum_task_compute\":%.4f,\"bytes_to_workers\":%llu,"
              "\"bytes_from_workers\":%llu,\"failures\":%zu,\"reassigned\":%llu,\"dup_results\":%llu,\"spec_launched\":%llu,"
-             "\"checkpoints\":%d,\"t_checkpoint\":%.4f,\"t_resume\":%.4f,\"ingress_mbps\":%.1f,",
+             "\"checkpoints\":%d,\"t_checkpoint\":%.4f,\"t_resume\":%.4f,\"ingress_mbps\":%.1f,\"merge_threads\":%d,"
+             "\"checkpoint_mode\":\"%s\",\"wal_bytes\":%llu,\"wal_syncs\":%d,\"suspects\":%llu,\"orphan_reissued\":%llu,"
+             "\"t_merge_cpu\":%.4f,",
              W.size(), expect, ship ? "ship" : "replicated", tasks.size(), (unsigned long long)(task_bytes >> 20), inflight,
-             (unsigned long long)m.global.lines, t_total, t_dist, t_after_merge - t_dist, m.busy, t_final, ft.sort, t_send,
+             (unsigned long long)m.global.lines(), t_total, t_dist, t_after_merge - t_dist, merge_busy_max, t_final, ft.sort, t_send,
              t_recv, sum_comp, (unsigned long long)bout, (unsigned long long)bin, fails.size(), (unsigned long long)reassigned,
-             (unsigned long long)dup_results, (unsigned long long)spec_launched, m.ck_count, m.ck_time, t_resume, ingress_mbps);
+             (unsigned long long)dup_results, (unsigned long long)spec_launched, m.ck_count, m.ck_time, t_resume, ingress_mbps, m.M,
+             m.ck_path.empty() ? "none" : m.ck_mode.c_str(), (unsigned long long)m.wal_bytes, m.wal_syncs,
+             (unsigned long long)suspects, (unsigned long long)orphan_reissued, merge_busy_sum);
     js = b;
     js += "\"per_worker\":[";
     for (size_t i = 0; i < W.size(); i++) {
@@ -377,8 +599,8 @@ int main(int argc, char** argv) {
     js += "],\"failure_events\":[";
     for (size_t i = 0; i < fails.size(); i++) {
         auto& f = fails[i];
-        snprintf(b, sizeof b, "%s{\"t_detect\":%.4f,\"worker\":\"%s\",\"reason\":\"%s\",\"requeued\":%d,\"t_recovered\":%.4f}",
-                 i ? "," : "", f.t, f.name.c_str(), f.reason.c_str(), f.requeued, f.t_recovered);
+        snprintf(b, sizeof b, "%s{\"t_detect\":%.4f,\"t_suspect\":%.4f,\"worker\":\"%s\",\"reason\":\"%s\",\"requeued\":%d,\"t_recovered\":%.4f}",
+                 i ? "," : "", f.t, f.t_suspect, f.name.c_str(), f.reason.c_str(), f.requeued, f.t_recovered);
         js += b;
     }
     js += "]}";

@@ -7,7 +7,11 @@
 // (which runs an OpenMP team per task).
 //
 // Usage: lg_worker --coord 192.168.1.10:5555 --data auth.log --threads 8 [--name w1]
-//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--raw] [--serve]
+//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--serve]
+//        [--encoding sharded|compact|raw] [--hb-ms 250]
+//  sharded (default): thread-local maps are kept between tasks and encoded in
+//  parallel into SHARDS sections (no merge inside the worker); compact/raw: the
+//  thread-local maps are merged and encoded serially (Part 2 / early Part 3 path).
 //  fault injection (for experiments):
 //        [--die-after-tasks K]  crash (process exit) when the (K+1)-th task arrives
 //        [--die-after-sec S]    crash S seconds after the first task arrives
@@ -40,13 +44,17 @@ int main(int argc, char** argv) {
     long long die_after_tasks = a.num("--die-after-tasks", -1);
     double die_after_sec = a.dbl("--die-after-sec", -1), hang_after_sec = a.dbl("--hang-after-sec", -1), slow = a.dbl("--slow", 0);
     double reconnect_sec = a.dbl("--reconnect-sec", 0);
-    bool compact = !a.has("--raw");
-    bool serve = a.has("--serve");  // stay alive after SHUTDOWN and wait for the next job (LAN experiments)  // compact result encoding (default) vs raw fixed-width encoding
+    std::string encoding = a.has("--raw") ? "raw" : a.get("--encoding", "sharded");
+    if (encoding != "sharded" && encoding != "compact" && encoding != "raw") { WLOG("unknown --encoding %s", encoding.c_str()); return 1; }
+    int hb_ms = (int)a.num("--hb-ms", 250);
+    bool serve = a.has("--serve");  // stay alive after SHUTDOWN and wait for the next job (LAN experiments)
+    std::vector<Agg> locals((size_t)threads);  // thread-local aggregates, reused by every task
+    ShardEncoder enc;
     u64 local_size = data.empty() ? 0 : file_size(data);
 
     std::atomic<bool> hang{false}, fault_armed{false};
     u64 tasks_done_total = 0;
-    double cum_send = 0, cum_wait = 0, cum_compute = 0;
+    double cum_send = 0, cum_wait = 0, cum_compute = 0, cum_scan = 0, cum_tmerge = 0, cum_enc = 0;
 
     for (;;) {  // one iteration per connection (reconnect after coordinator restart)
         sock_t s = LG_BADSOCK;
@@ -69,7 +77,7 @@ int main(int argc, char** argv) {
 
         std::thread hb([&] {
             while (!stop) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                std::this_thread::sleep_for(std::chrono::milliseconds(hb_ms));
                 if (stop) break;
                 if (hang) continue;  // frozen node: stops heart-beating
                 std::lock_guard<std::mutex> g(send_mu);
@@ -125,31 +133,46 @@ int main(int argc, char** argv) {
                 std::_Exit(3);
             }
             double c0 = now_s();
-            Agg agg;
+            EngineStats es;
+            u64 task_lines = 0;
+            std::string blob;
             try {
+                std::string bytes;
+                std::function<std::unique_ptr<Source>()> mk;
                 if (t.shipped) {
-                    std::string bytes = std::move(t.bytes);
+                    bytes = std::move(t.bytes);
                     const char* p = bytes.data();
                     u64 base = t.base, len = bytes.size(), total = t.total;
-                    agg = process_range_parallel([=] { return std::unique_ptr<Source>(new MemSource(p, base, len, total)); },
-                                                 t.b, t.e, threads, block, sched, AggMode::Local, nullptr);
+                    mk = [=] { return std::unique_ptr<Source>(new MemSource(p, base, len, total)); };
                 } else {
                     if (t.total != local_size) throw std::runtime_error("local replica size differs from coordinator's file");
-                    agg = process_range_parallel([&] { return std::unique_ptr<Source>(new FileSource(data)); },
-                                                 t.b, t.e, threads, block, sched, AggMode::Local, nullptr);
+                    mk = [&] { return std::unique_ptr<Source>(new FileSource(data)); };
                 }
+                scan_range_into(locals, mk, t.b, t.e, threads, block, sched, &es);
+                cum_scan += es.t_scan;
+                double e0 = now_s();
+                if (encoding == "sharded") {
+                    enc.encode(locals.data(), (size_t)threads, threads, blob);
+                    cum_enc += now_s() - e0;
+                } else {
+                    Agg all;  // serial merge, then serial encoding
+                    for (int i = 0; i < threads; i++) all.merge(locals[(size_t)i]);
+                    double e1 = now_s();
+                    cum_tmerge += e1 - e0;
+                    if (encoding == "compact") all.serialize_compact(blob); else all.serialize(blob);
+                    cum_enc += now_s() - e1;
+                }
+                for (int i = 0; i < threads; i++) task_lines += locals[(size_t)i].lines;
             } catch (std::exception& ex) {
                 WLOG("task %u failed: %s", t.id, ex.what());
                 std::_Exit(4);
             }
-            std::string blob;
-            if (compact) agg.serialize_compact(blob); else agg.serialize(blob);
             double compute = now_s() - c0;
             cum_compute += compute;
             if (slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds((long long)(compute * slow * 1000)));
             while (hang) std::this_thread::sleep_for(std::chrono::seconds(1));
             Writer res;
-            res.put(t.id).put(compute).put(cum_send).put(cum_wait).put(cum_compute).put(agg.lines);
+            res.put(t.id).put(compute).put(cum_send).put(cum_wait).put(cum_compute).put(task_lines);
             res.s += blob;
             double s0 = now_s();
             bool ok;
@@ -166,8 +189,8 @@ int main(int argc, char** argv) {
         rx.join();
         hb.join();
         if (shutdown) {
-            WLOG("%s shutdown: %llu tasks, compute %.3f s, send %.3f s, idle %.3f s", name.c_str(),
-                 (unsigned long long)tasks_done_total, cum_compute, cum_send, cum_wait);
+            WLOG("%s shutdown: %llu tasks, compute %.3f s (scan %.3f, merge %.3f, encode %.3f), send %.3f s, idle %.3f s", name.c_str(),
+                 (unsigned long long)tasks_done_total, cum_compute, cum_scan, cum_tmerge, cum_enc, cum_send, cum_wait);
             if (!serve) return 0;
             tasks_done_total = 0; cum_send = cum_wait = cum_compute = 0;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
