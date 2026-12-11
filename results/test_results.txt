@@ -1,0 +1,54 @@
+PASS  known-answer: expected values present 
+PASS  known-answer: 2.2.2.2 (19 failures) not flagged 
+PASS  known-answer: lg_par 1 threads, 7-byte blocks == lg_seq 
+PASS  known-answer: lg_par 2 threads, 7-byte blocks == lg_seq 
+PASS  known-answer: lg_par 4 threads, 7-byte blocks == lg_seq 
+PASS  known-answer: lg_par 8 threads, 7-byte blocks == lg_seq 
+PASS  known-answer: Python oracle == lg_seq 
+PASS  oracle: Python reference == lg_seq on 1M lines (7 s)
+PASS  lg_par 12M static   1 threads == lg_seq 
+PASS  lg_par 12M static   2 threads == lg_seq 
+PASS  lg_par 12M static   3 threads == lg_seq 
+PASS  lg_par 12M static   4 threads == lg_seq 
+PASS  lg_par 12M static   8 threads == lg_seq 
+PASS  lg_par 12M static  16 threads == lg_seq 
+PASS  lg_par 12M static  24 threads == lg_seq 
+PASS  lg_par 12M dynamic  1 threads == lg_seq 
+PASS  lg_par 12M dynamic  2 threads == lg_seq 
+PASS  lg_par 12M dynamic  3 threads == lg_seq 
+PASS  lg_par 12M dynamic  4 threads == lg_seq 
+PASS  lg_par 12M dynamic  8 threads == lg_seq 
+PASS  lg_par 12M dynamic 16 threads == lg_seq 
+PASS  lg_par 12M dynamic 24 threads == lg_seq 
+PASS  lg_par 12M guided   1 threads == lg_seq 
+PASS  lg_par 12M guided   2 threads == lg_seq 
+PASS  lg_par 12M guided   3 threads == lg_seq 
+PASS  lg_par 12M guided   4 threads == lg_seq 
+PASS  lg_par 12M guided   8 threads == lg_seq 
+PASS  lg_par 12M guided  16 threads == lg_seq 
+PASS  lg_par 12M guided  24 threads == lg_seq 
+PASS  lg_par 1M block=997 3 threads == lg_seq 
+PASS  lg_par 1M block=997 8 threads == lg_seq 
+PASS  lg_par 1M block=65536 3 threads == lg_seq 
+PASS  lg_par 1M block=65536 8 threads == lg_seq 
+PASS  lg_par 1M block=1048576 3 threads == lg_seq 
+PASS  lg_par 1M block=1048576 8 threads == lg_seq 
+PASS  lg_par 1M shared-lock mode, 8 threads == lg_seq 
+PASS  lg_par 12M 24 threads: 5 repeated runs give one identical result 
+PASS  dist 12M 1 worker(s), 64 MB tasks == lg_seq 
+PASS  dist 12M 2 worker(s), 64 MB tasks == lg_seq 
+PASS  dist 12M 3 worker(s), 64 MB tasks == lg_seq 
+PASS  dist 12M 3 workers, 1 MB tasks == lg_seq 
+PASS  dist 12M 3 workers, 16 MB tasks == lg_seq 
+PASS  dist 12M shipped input == lg_seq 
+PASS  fault: kill w1 at 0.5s == lg_seq reassigned=2
+PASS  fault: kill w2 at 1.0s == lg_seq reassigned=2
+PASS  fault: kill w3 at 1.5s == lg_seq reassigned=2
+PASS  fault: w2 crashes on its 4th task == lg_seq 
+PASS  fault: w3 freezes (heartbeat timeout) == lg_seq 
+PASS  fault: two of three workers crash == lg_seq 
+PASS  fault: straggler + speculative execution == lg_seq spec=2 dup=1
+PASS  fault: killed worker restarts and rejoins == lg_seq 
+PASS  fault: coordinator crash + --resume from checkpoint == lg_seq 
+
+52/52 tests passed

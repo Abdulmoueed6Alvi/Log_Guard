@@ -7,7 +7,7 @@
 // (which runs an OpenMP team per task).
 //
 // Usage: lg_worker --coord 192.168.1.10:5555 --data auth.log --threads 8 [--name w1]
-//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--raw]
+//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--raw] [--serve]
 //  fault injection (for experiments):
 //        [--die-after-tasks K]  crash (process exit) when the (K+1)-th task arrives
 //        [--die-after-sec S]    crash S seconds after the first task arrives
@@ -40,7 +40,8 @@ int main(int argc, char** argv) {
     long long die_after_tasks = a.num("--die-after-tasks", -1);
     double die_after_sec = a.dbl("--die-after-sec", -1), hang_after_sec = a.dbl("--hang-after-sec", -1), slow = a.dbl("--slow", 0);
     double reconnect_sec = a.dbl("--reconnect-sec", 0);
-    bool compact = !a.has("--raw");  // compact result encoding (default) vs raw fixed-width encoding
+    bool compact = !a.has("--raw");
+    bool serve = a.has("--serve");  // stay alive after SHUTDOWN and wait for the next job (LAN experiments)  // compact result encoding (default) vs raw fixed-width encoding
     u64 local_size = data.empty() ? 0 : file_size(data);
 
     std::atomic<bool> hang{false}, fault_armed{false};
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
         for (;;) {
             s = tcp_connect(host, port);
             if (s != LG_BADSOCK) break;
-            if (now_s() - tc > std::max(15.0, reconnect_sec)) { WLOG("cannot connect to %s", coord.c_str()); return 2; }
+            if (!serve && now_s() - tc > std::max(15.0, reconnect_sec)) { WLOG("cannot connect to %s", coord.c_str()); return 2; }
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
         }
         Writer hello;
@@ -167,8 +168,13 @@ int main(int argc, char** argv) {
         if (shutdown) {
             WLOG("%s shutdown: %llu tasks, compute %.3f s, send %.3f s, idle %.3f s", name.c_str(),
                  (unsigned long long)tasks_done_total, cum_compute, cum_send, cum_wait);
-            return 0;
+            if (!serve) return 0;
+            tasks_done_total = 0; cum_send = cum_wait = cum_compute = 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            WLOG("--serve: waiting for the next job");
+            continue;
         }
+        if (serve) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
         if (reconnect_sec <= 0) { WLOG("lost connection to coordinator"); return 2; }
         WLOG("lost connection, reconnecting...");
     }
