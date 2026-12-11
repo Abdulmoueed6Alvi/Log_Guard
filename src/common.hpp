@@ -503,15 +503,10 @@ struct ShardEncoder {
     std::vector<std::array<ShardBuf, SHARDS>> parts;
     std::array<ShardBuf, SHARDS> work;
     std::array<std::string, SHARDS> sec;
-    void encode(const Agg* in, size_t n, int threads, std::string& out) {
+    // phase 1: parts[i][s] = entries of input i that belong to shard s
+    void scatter(const Agg* in, size_t n, int threads) {
         (void)threads;  // used by the OpenMP pragmas only
         if (parts.size() < n) parts.resize(n);
-        u64 cnt[7] = {0, 0, 0, 0, 0, 0, 0};
-        for (size_t i = 0; i < n; i++) {
-            const Agg& a = in[i];
-            cnt[0] += a.lines; cnt[1] += a.parsed; cnt[2] += a.ignored; cnt[3] += a.malformed;
-            cnt[4] += a.fails; cnt[5] += a.invalid; cnt[6] += a.success;
-        }
         LG_PRAGMA(omp parallel for num_threads(threads) schedule(dynamic, 1))
         for (long long i = 0; i < (long long)n; i++) {
             auto& P = parts[(size_t)i];
@@ -523,6 +518,15 @@ struct ShardEncoder {
             a.user.for_each([&](u64 k, const UserStat& v) { P[shard_of(k)].us.push_back({k, v.fails, v.success, &v.name}); });
             a.hour.for_each([&](u64 k, const HourStat& v) { P[shard_of(k)].hr.emplace_back(k, v); });
         }
+    }
+    void encode(const Agg* in, size_t n, int threads, std::string& out) {
+        u64 cnt[7] = {0, 0, 0, 0, 0, 0, 0};
+        for (size_t i = 0; i < n; i++) {
+            const Agg& a = in[i];
+            cnt[0] += a.lines; cnt[1] += a.parsed; cnt[2] += a.ignored; cnt[3] += a.malformed;
+            cnt[4] += a.fails; cnt[5] += a.invalid; cnt[6] += a.success;
+        }
+        scatter(in, n, threads);
         LG_PRAGMA(omp parallel for num_threads(threads) schedule(dynamic, 1))
         for (int s = 0; s < SHARDS; s++) {
             ShardBuf& W = work[(size_t)s];
@@ -600,6 +604,40 @@ struct ShardedAgg {
         for (int s = 0; s < SHARDS; s++) merge_section(s, secs[(size_t)s].first, secs[(size_t)s].second);
     }
     u64 lines() const { u64 x = 0; for (auto& a : sh) x += a.lines; return x; }
+    // Single node (lg_par --agg sharded): fold n thread-local aggregates in
+    // parallel, one thread per shard, instead of a pairwise tree merge.
+    void absorb(const Agg* in, size_t n, int threads, ShardEncoder& buf) {
+        (void)threads;
+        Agg& c = sh[0];
+        for (size_t i = 0; i < n; i++) {
+            const Agg& a = in[i];
+            c.lines += a.lines; c.parsed += a.parsed; c.ignored += a.ignored; c.malformed += a.malformed;
+            c.fails += a.fails; c.invalid += a.invalid; c.success += a.success;
+        }
+        buf.scatter(in, n, threads);
+        LG_PRAGMA(omp parallel for num_threads(threads) schedule(dynamic, 1))
+        for (int s = 0; s < SHARDS; s++) {
+            Agg& g = sh[(size_t)s];
+            size_t nip = 0, nim = 0, npr = 0, nus = 0;
+            for (size_t i = 0; i < n; i++) {
+                const ShardBuf& b = buf.parts[i][(size_t)s];
+                nip += b.ip.size(); nim += b.im.size(); npr += b.pr.size(); nus += b.us.size();
+            }
+            g.ip.reserve(g.ip.size() + nip); g.ipmin.reserve(g.ipmin.size() + nim);
+            g.pairs.reserve(g.pairs.size() + npr); g.user.reserve(g.user.size() + nus);
+            for (size_t i = 0; i < n; i++) {
+                const ShardBuf& b = buf.parts[i][(size_t)s];
+                for (auto& [k, v] : b.ip) Agg::merge_ip(g.ip[k], v);
+                for (auto& [k, v] : b.im) g.ipmin[k] += v;
+                for (auto& [k, v] : b.pr) g.pairs[k] = v;
+                for (auto& u : b.us) {
+                    UserStat& x = g.user[u.k]; x.fails += u.fails; x.success += u.success;
+                    if (x.name.empty()) x.name = *u.name;
+                }
+                for (auto& [k, v] : b.hr) { HourStat& h = g.hour[k]; h.fails += v.fails; h.success += v.success; }
+            }
+        }
+    }
 };
 
 // ------------------------------------------------- detection + final report

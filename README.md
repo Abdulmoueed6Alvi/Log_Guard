@@ -51,13 +51,17 @@ Each program prints one JSON line with its timings. The report is a plain text f
 
 ### Options
 
-* `lg_par`: `--threads N`, `--schedule static|dynamic|guided`, `--block-kb 4096`, `--agg local|shared`
-  (`shared` is the slow version with a lock, kept to show lock contention).
+* `lg_par`: `--threads N`, `--schedule static|dynamic|guided`, `--block-kb 4096`, `--agg local|shared|sharded`
+  (`sharded`: thread-local maps folded into 16 key shards in parallel and the report built per shard in
+  parallel, the fastest; `local`: tree merge, Part 2; `shared`: one map behind a lock, kept to show lock contention).
   Set `LG_MERGE_NO_RESERVE=1` to reproduce the hash-merge problem from before the fix.
 * `lg_coord`: `--expect N` (number of workers to wait for), `--task-mb 64`, `--inflight 2`, `--hb-timeout 3`,
+  `--suspect-after 1` (silent worker is suspected and its tasks re-executed; 0 = off), `--merge-threads 4`,
   `--ship` (send input bytes instead of using local replicas), `--speculate`, `--checkpoint FILE`,
-  `--checkpoint-every K`, `--resume`, `--json stats.json`, `--bind`, `--port`.
-* `lg_worker`: `--coord host:port`, `--data`, `--threads`, `--name`, `--reconnect-sec S`.
+  `--checkpoint-every K` (WAL: fsync every K results), `--checkpoint-mode wal|snapshot`, `--resume`,
+  `--ingress-mbps 117` (emulate a 1 GbE link), `--json stats.json`, `--bind`, `--port`.
+* `lg_worker`: `--coord host:port`, `--data`, `--threads`, `--name`, `--reconnect-sec S`, `--serve`,
+  `--encoding sharded|compact|raw` (result format; default sharded), `--hb-ms 250` (heartbeat interval).
   Fault injection: `--die-after-tasks K`, `--die-after-sec S`, `--hang-after-sec S`, `--slow F`.
 
 ## Running on 3 PCs (Part 3)
@@ -86,13 +90,16 @@ Each program prints one JSON line with its timings. The report is a plain text f
 ## Design in one paragraph
 
 The input is cut into 64 MB byte-range tasks, and each task is cut into 4 MB blocks. A line belongs to the
-range that contains its first byte. Each OpenMP thread fills private hash maps, and the maps are combined
-by a tree reduction. Every aggregate is a commutative monoid (sum, min, max or set union), so partial
-results can be merged in any order and still equal the sequential result exactly. The coordinator hands
-tasks out dynamically (pull model, two tasks in flight per worker). It detects failures through TCP
-disconnects and 3-second heartbeat timeouts, re-queues the lost tasks, and merges every task result exactly
-once (identified by task id). It can also checkpoint the merged state and resume after its own crash. At the
-end it sorts the (IP, minute) failure counts and slides the 10-minute window over them.
+range that contains its first byte. Each OpenMP thread fills private hash maps that live as long as the worker.
+At the end of a task the maps are not merged: their entries are split into 16 shards by IP hash, and the
+shards are sorted, combined and encoded in parallel. Every aggregate is a commutative monoid (sum, min, max
+or set union), so partial results can be merged in any order and still equal the sequential result exactly.
+The coordinator hands tasks out dynamically (pull model, two tasks in flight per worker) and accepts every
+task result exactly once (by task id). Four merge threads each own four shards of the global result, and the
+final report is computed per shard in parallel. Failures are detected by TCP disconnects and heartbeats:
+a worker silent for 1 s is suspected and its tasks run elsewhere at once, and after 3 s it is declared dead.
+Every accepted result is appended to a write-ahead log, so after a coordinator crash `--resume` replays the
+log and only the missing tasks are computed again.
 
 ## Acknowledgements
 

@@ -45,3 +45,4 @@ $csv = Join-Path $out ("lan_{0}nodes{1}.csv" -f $Nodes, $(if ($KillTest) { "_kil
 $rows | Export-Csv $csv -NoTypeInformation
 $med = ($rows.t_total | Sort-Object)[[int][math]::Floor($rows.Count / 2)]
 Write-Host "median t_total = $med s  ->  $csv" -ForegroundColor Green
+Write-Host "After the last configuration run:  python scripts\lan_summary.py   (table for the final report)"

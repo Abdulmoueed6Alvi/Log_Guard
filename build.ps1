@@ -19,7 +19,8 @@ $targets = @(
   @{ out = "lg_par";   src = "par.cpp";         flags = @("-fopenmp", "-DLG_PARALLEL_SORT") },
   @{ out = "lg_fsbench"; src = "fs_bench.cpp";  flags = @("-fopenmp") },
   @{ out = "lg_coord"; src = "coordinator.cpp"; flags = @("-fopenmp", "-DLG_PARALLEL_SORT", "-lws2_32") },
-  @{ out = "lg_worker"; src = "worker.cpp";     flags = @("-fopenmp", "-lws2_32") }
+  @{ out = "lg_worker"; src = "worker.cpp";     flags = @("-fopenmp", "-lws2_32") },
+  @{ out = "lg_prof";  src = "prof.cpp";        flags = @("-fopenmp") }
 )
 foreach ($t in $targets) {
   $src = "$root\src\$($t.src)"

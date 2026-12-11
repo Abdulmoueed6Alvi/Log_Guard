@@ -7,7 +7,7 @@ ifeq ($(OS),Windows_NT)
   EXE := .exe
 endif
 BIN := bin
-all: $(BIN)/lg_gen$(EXE) $(BIN)/lg_seq$(EXE) $(BIN)/lg_par$(EXE) $(BIN)/lg_fsbench$(EXE) $(BIN)/lg_coord$(EXE) $(BIN)/lg_worker$(EXE)
+all: $(BIN)/lg_gen$(EXE) $(BIN)/lg_seq$(EXE) $(BIN)/lg_par$(EXE) $(BIN)/lg_fsbench$(EXE) $(BIN)/lg_coord$(EXE) $(BIN)/lg_worker$(EXE) $(BIN)/lg_prof$(EXE)
 $(BIN):
 	mkdir -p $(BIN)
 $(BIN)/lg_gen$(EXE): src/gen.cpp src/common.hpp | $(BIN)
@@ -22,6 +22,8 @@ $(BIN)/lg_coord$(EXE): src/coordinator.cpp src/net.hpp src/common.hpp | $(BIN)
 	$(CXX) $(CXXFLAGS) -fopenmp -DLG_PARALLEL_SORT -pthread $< -o $@ $(LIBS)
 $(BIN)/lg_worker$(EXE): src/worker.cpp src/net.hpp src/engine.hpp src/common.hpp | $(BIN)
 	$(CXX) $(CXXFLAGS) -fopenmp -pthread $< -o $@ $(LIBS)
+$(BIN)/lg_prof$(EXE): src/prof.cpp src/common.hpp | $(BIN)
+	$(CXX) $(CXXFLAGS) -fopenmp $< -o $@
 clean:
 	rm -rf $(BIN)
 .PHONY: all clean

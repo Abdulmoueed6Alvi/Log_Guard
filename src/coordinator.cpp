@@ -351,6 +351,7 @@ int main(int argc, char** argv) {
     if (ship) shipsrc.reset(new FileSource(data));
     double t_send = 0, t_recv = 0;
     u64 dup_results = 0, spec_launched = 0, reassigned = 0, suspects = 0, orphan_reissued = 0;
+    double t_first_suspect = -1;
     std::vector<double> durations;
     bool started = false;
     double t_start = 0;
@@ -488,6 +489,7 @@ int main(int argc, char** argv) {
             if (suspect_after > 0 && silent > suspect_after) {
                 if (!w.suspected) {
                     w.suspected = true; w.t_suspect = started ? now - t_start : 0; suspects++;
+                    if (t_first_suspect < 0) t_first_suspect = w.t_suspect;
                     CLOG("worker %d (%s) SUSPECTED: silent for %.2f s; its %zu in-flight task(s) will be re-executed", w.id,
                          w.name.c_str(), silent, w.inflight.size());
                 }
@@ -577,13 +579,13 @@ int main(int argc, char** argv) {
              "\"bytes_from_workers\":%llu,\"failures\":%zu,\"reassigned\":%llu,\"dup_results\":%llu,\"spec_launched\":%llu,"
              "\"checkpoints\":%d,\"t_checkpoint\":%.4f,\"t_resume\":%.4f,\"ingress_mbps\":%.1f,\"merge_threads\":%d,"
              "\"checkpoint_mode\":\"%s\",\"wal_bytes\":%llu,\"wal_syncs\":%d,\"suspects\":%llu,\"orphan_reissued\":%llu,"
-             "\"t_merge_cpu\":%.4f,",
+             "\"t_merge_cpu\":%.4f,\"t_first_suspect\":%.4f,",
              W.size(), expect, ship ? "ship" : "replicated", tasks.size(), (unsigned long long)(task_bytes >> 20), inflight,
              (unsigned long long)m.global.lines(), t_total, t_dist, t_after_merge - t_dist, merge_busy_max, t_final, ft.sort, t_send,
              t_recv, sum_comp, (unsigned long long)bout, (unsigned long long)bin, fails.size(), (unsigned long long)reassigned,
              (unsigned long long)dup_results, (unsigned long long)spec_launched, m.ck_count, m.ck_time, t_resume, ingress_mbps, m.M,
              m.ck_path.empty() ? "none" : m.ck_mode.c_str(), (unsigned long long)m.wal_bytes, m.wal_syncs,
-             (unsigned long long)suspects, (unsigned long long)orphan_reissued, merge_busy_sum);
+             (unsigned long long)suspects, (unsigned long long)orphan_reissued, merge_busy_sum, t_first_suspect);
     js = b;
     js += "\"per_worker\":[";
     for (size_t i = 0; i < W.size(); i++) {
