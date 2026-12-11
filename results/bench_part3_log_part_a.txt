@@ -1,0 +1,58 @@
+seq 48M median 7.3385
+node auth_12M.log local 1
+node auth_12M.log local 2
+node auth_12M.log local 4
+node auth_12M.log local 8
+node auth_12M.log local 16
+node auth_12M.log local 24
+node auth_12M.log sharded 1
+node auth_12M.log sharded 2
+node auth_12M.log sharded 4
+node auth_12M.log sharded 8
+node auth_12M.log sharded 16
+node auth_12M.log sharded 24
+node auth_48M.log local 1
+node auth_48M.log local 2
+node auth_48M.log local 4
+node auth_48M.log local 8
+node auth_48M.log local 16
+node auth_48M.log local 24
+node auth_48M.log sharded 1
+node auth_48M.log sharded 2
+node auth_48M.log sharded 4
+node auth_48M.log sharded 8
+node auth_48M.log sharded 16
+node auth_48M.log sharded 24
+strong auth_48M.log 1 local sharded median 1.8532 correct True
+strong auth_48M.log 2 local sharded median 1.4079 correct True
+strong auth_48M.log 3 local sharded median 1.3205 correct True
+strong auth_48M.log 1 local compact median 3.6338 correct True
+strong auth_48M.log 2 local compact median 2.3833 correct True
+strong auth_48M.log 3 local compact median 2.4178 correct True
+strong auth_48M.log 1 1gbe raw median 3.7271 correct True
+strong auth_48M.log 2 1gbe raw median 3.7245 correct True
+strong auth_48M.log 3 1gbe raw median 3.7332 correct True
+strong auth_48M.log 1 1gbe sharded median 2.4775 correct True
+strong auth_48M.log 2 1gbe sharded median 2.4794 correct True
+strong auth_48M.log 3 1gbe sharded median 2.4803 correct True
+weak auth_16M.log 1 local sharded median 0.6085 correct True
+weak auth_16M.log 1 1gbe sharded median 0.8364 correct True
+weak auth_32M.log 2 local sharded median 0.939 correct True
+weak auth_32M.log 2 1gbe sharded median 1.6484 correct True
+weak auth_48M.log 3 local sharded median 1.3127 correct True
+weak auth_48M.log 3 1gbe sharded median 2.4972 correct True
+ft_baseline auth_48M.log 3 local sharded median 1.3133 correct True
+ft_crash auth_48M.log 3 local sharded median 1.4037 correct True
+Traceback (most recent call last):
+  File "D:\Abdulmoueed\PDC_PROJECT\logguard\scripts\bench_part3.py", line 255, in <module>
+    main()
+  File "D:\Abdulmoueed\PDC_PROJECT\logguard\scripts\bench_part3.py", line 216, in main
+    rows += [dict(r, scenario="freeze at 50%") for r in job(d48, 3, "local", "sharded", R, H48, "ft_freeze",
+                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Abdulmoueed\PDC_PROJECT\logguard\scripts\bench_part3.py", line 107, in job
+    row = flat(st)
+          ^^^^^^^^
+  File "D:\Abdulmoueed\PDC_PROJECT\logguard\scripts\bench_part3.py", line 53, in flat
+    row["fail_reason"] = fe[0]["reason"]
+                         ~~^^^
+IndexError: list index out of range

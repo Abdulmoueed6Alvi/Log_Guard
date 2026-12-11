@@ -48,9 +48,9 @@ def flat(st):
         row["t_detect"] = fe[0]["t_detect"]
         row["t_recovered"] = fe[0]["t_recovered"]
         row["t_suspect"] = fe[0].get("t_suspect", -1)
+        row["fail_reason"] = fe[0]["reason"]
     if st.get("t_first_suspect", -1) >= 0:
         row["t_suspect"] = st["t_first_suspect"]
-        row["fail_reason"] = fe[0]["reason"]
     return row
 
 
@@ -155,6 +155,10 @@ def main():
                 par48[x["threads"]] = x["t_total_median"]
 
     if want("strong"):
+        if not par48 and os.path.exists(os.path.join(OUT, "summary_node.csv")):  # --only strong: reuse node results
+            for x in csv.DictReader(open(os.path.join(OUT, "summary_node.csv"))):
+                if x["dataset"] == "auth_48M.log" and x["agg"] == "sharded":
+                    par48[int(x["threads"])] = float(x["t_total_median"])
         rows = []
         for net, enc in [("local", "sharded"), ("local", "compact"), ("1gbe", "raw"), ("1gbe", "sharded")]:
             for n in (1, 2, 3):
@@ -247,7 +251,10 @@ def main():
         write("summary_comm.csv", summarise(rows, ["label", "input", "net"], ["t_total", "bytes_to_workers", "bytes_from_workers",
                                                                              "t_coord_recv", "t_coord_send", "worker_idle_sum", "tasks",
                                                                              "t_merge_busy", "t_merge_tail"]))
-    with open(os.path.join(OUT, "seq_reference.json"), "w") as f:
+    ref = os.path.join(OUT, "seq_reference.json")
+    if a.only and os.path.exists(ref):  # partial run: keep the other sections' references
+        base = {**json.load(open(ref)), **base}
+    with open(ref, "w") as f:
         json.dump(base, f)
 
 

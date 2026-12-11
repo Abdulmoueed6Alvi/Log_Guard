@@ -26,8 +26,8 @@ $hs = Hash "$out\seq.txt"; Write-Host "  report SHA-256: $hs" -ForegroundColor G
 Get-Content "$out\seq.txt" -TotalCount 9 | ForEach-Object { Write-Host "  $_" }
 Wait-Key
 
-Step "3. Shared memory (lg_par, OpenMP, $Threads threads, dynamic schedule, thread-local maps)"
-$j = & "$bin\lg_par.exe" --data $Data --out "$out\par.txt" --threads $Threads; Show-Json $j
+Step "3. Shared memory (lg_par, OpenMP, $Threads threads, dynamic schedule, thread-local maps, sharded merge)"
+$j = & "$bin\lg_par.exe" --data $Data --out "$out\par.txt" --threads $Threads --agg sharded; Show-Json $j
 $hp = Hash "$out\par.txt"; Write-Host "  report SHA-256: $hp   identical to sequential: $($hp -eq $hs)" -ForegroundColor Green
 Wait-Key
 

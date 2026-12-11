@@ -18,7 +18,7 @@ $targets = @(
   @{ out = "lg_seq";   src = "seq.cpp";         flags = @() },
   @{ out = "lg_par";   src = "par.cpp";         flags = @("-fopenmp", "-DLG_PARALLEL_SORT") },
   @{ out = "lg_fsbench"; src = "fs_bench.cpp";  flags = @("-fopenmp") },
-  @{ out = "lg_coord"; src = "coordinator.cpp"; flags = @("-fopenmp", "-DLG_PARALLEL_SORT", "-lws2_32") },
+  @{ out = "lg_coord"; src = "coordinator.cpp"; flags = @("-fopenmp", "-DLG_PARALLEL_SORT", "-lws2_32", "-lwinmm") },
   @{ out = "lg_worker"; src = "worker.cpp";     flags = @("-fopenmp", "-lws2_32") },
   @{ out = "lg_prof";  src = "prof.cpp";        flags = @("-fopenmp") }
 )

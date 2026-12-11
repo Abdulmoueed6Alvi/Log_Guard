@@ -60,7 +60,7 @@ def node():
     for ax, ds, tgt in [(axs[0], "auth_12M.log", True), (axs[1], "auth_48M.log", False)]:
         for agg, col, lab in [("local", "#9bb8e8", "tree merge + serial report (Part 2)"),
                               ("sharded", "#2a6fdb", "sharded merge + parallel report (Part 3)")]:
-            d = s[(s.dataset == ds) & (s.agg == agg)].sort_values("threads")
+            d = s[(s["dataset"] == ds) & (s["agg"] == agg)].sort_values("threads")
             ax.plot(d.threads, d.speedup, "o-", color=col, label=lab)
         if tgt:
             ax.plot([8, 24], [4, 6], "k*", ms=9, label="targets T2 (4x at 8, 6x at 24)")
@@ -86,6 +86,7 @@ def strong():
     seq = s.seq_median.iloc[0]
     axs[0].axhline(seq, ls="--", color="#888", label=f"lg_seq {seq:.2f} s")
     axs[0].set_yscale("log"); axs[0].set_yticks([1, 2, 4, 8]); axs[0].set_yticklabels(["1", "2", "4", "8"])
+    axs[0].yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
     axs[0].set_ylabel("run time (s), median, min-max"); axs[0].set_title("(a) Strong scaling, 48M lines")
     axs[1].axhline(5, ls=":", color="black", label="target T3: 5x vs seq")
     axs[1].set_ylabel("speedup vs lg_seq"); axs[1].set_title("(b) Speedup over the sequential baseline")
@@ -112,24 +113,25 @@ def weak_and_comm():
     axs[0].axhline(0.75, ls=":", color="black", label="target T4 = 0.75")
     axs[0].set_ylim(0, 1.1); axs[0].set_xticks([1, 2, 3]); axs[0].set_xlabel("nodes (16M lines per node)")
     axs[0].set_ylabel("weak-scaling efficiency T1/TN"); axs[0].grid(alpha=0.3); axs[0].legend(fontsize=6.5); axs[0].set_title("(a) Weak scaling")
+    # side-by-side bars: computation and communication overlap in time, so they are not stacked
     ax = axs[1]
-    labels, comp, comm, other = [], [], [], []
-    for (net, enc), lab in [(("local", "sharded"), "local\nshard"), (("local", "compact"), "local\nunshard"),
-                            (("1gbe", "raw"), "1GbE\nraw"), (("1gbe", "sharded"), "1GbE\nshard")]:
+    labels, tot, comp, comm = [], [], [], []
+    for (net, enc), lab in [(("local", "sharded"), "shard\nlocal"), (("local", "compact"), "unshard\nlocal"),
+                            (("1gbe", "raw"), "raw\n1GbE"), (("1gbe", "sharded"), "shard\n1GbE")]:
         for n in (1, 3):
             r = s[(s["net"] == net) & (s["encoding"] == enc) & (s["nodes"] == n)]
             if r.empty:
                 continue
             r = r.iloc[0]
-            labels.append(f"{lab}\n{n}n")
-            cpt = r.worker_compute_sum_median / n
-            cm = r.t_coord_recv_median
-            comp.append(cpt); comm.append(cm); other.append(max(0, r.t_total_median - cpt - cm))
-    x = range(len(labels))
-    ax.bar(x, comp, color="#2a6fdb", label="computation (mean per worker)")
-    ax.bar(x, comm, bottom=comp, color="#f28e2b", label="communication (coordinator receive)")
-    ax.bar(x, other, bottom=[a + b for a, b in zip(comp, comm)], color="#bbbbbb", label="start-up, merge tail, finalize")
-    ax.set_xticks(list(x)); ax.set_xticklabels(labels, fontsize=6.5); ax.set_ylabel("seconds"); ax.legend(fontsize=6.3)
+            labels.append(f"{lab}\n{n} node{'s' if n > 1 else ''}")
+            tot.append(r.t_total_median); comp.append(r.worker_compute_sum_median / n); comm.append(r.t_coord_recv_median)
+    import numpy as np
+    x = np.arange(len(labels)); bw = 0.27
+    ax.bar(x - bw, tot, bw, color="#bbbbbb", label="total run time")
+    ax.bar(x, comp, bw, color="#2a6fdb", label="computation (mean per worker)")
+    ax.bar(x + bw, comm, bw, color="#f28e2b", label="communication (coordinator receive)")
+    ax.set_xticks(list(x)); ax.set_xticklabels(labels, fontsize=5.8); ax.set_ylabel("seconds"); ax.legend(fontsize=6.3)
+    ax.set_ylim(0, max(tot) * 1.35); ax.grid(alpha=0.3, axis="y")
     ax.set_title("(b) Computation vs communication")
     ax = axs[2]
     c = pd.read_csv(os.path.join(D, "summary_comm.csv"))

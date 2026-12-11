@@ -4,6 +4,7 @@ CXXFLAGS ?= -std=c++17 -O2 -march=x86-64-v2 -Wall -Wextra -Isrc
 LIBS :=
 ifeq ($(OS),Windows_NT)
   LIBS += -lws2_32
+  COORDLIBS := -lwinmm
   EXE := .exe
 endif
 BIN := bin
@@ -19,7 +20,7 @@ $(BIN)/lg_par$(EXE): src/par.cpp src/engine.hpp src/common.hpp | $(BIN)
 $(BIN)/lg_fsbench$(EXE): src/fs_bench.cpp src/common.hpp | $(BIN)
 	$(CXX) $(CXXFLAGS) -fopenmp $< -o $@
 $(BIN)/lg_coord$(EXE): src/coordinator.cpp src/net.hpp src/common.hpp | $(BIN)
-	$(CXX) $(CXXFLAGS) -fopenmp -DLG_PARALLEL_SORT -pthread $< -o $@ $(LIBS)
+	$(CXX) $(CXXFLAGS) -fopenmp -DLG_PARALLEL_SORT -pthread $< -o $@ $(LIBS) $(COORDLIBS)
 $(BIN)/lg_worker$(EXE): src/worker.cpp src/net.hpp src/engine.hpp src/common.hpp | $(BIN)
 	$(CXX) $(CXXFLAGS) -fopenmp -pthread $< -o $@ $(LIBS)
 $(BIN)/lg_prof$(EXE): src/prof.cpp src/common.hpp | $(BIN)

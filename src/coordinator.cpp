@@ -35,11 +35,25 @@
 #include "net.hpp"
 #ifdef _WIN32
 #include <io.h>
+#include <timeapi.h>
 #endif
 
 using namespace lg;
 
 static double g_t0 = now_s();
+
+// Link emulation needs waits of a few milliseconds.  sleep_for() on Windows
+// rounds up to the 15.6 ms timer tick, which would slow the emulated link to
+// about half its nominal speed; so sleep with 1 ms resolution to ~1.5 ms
+// before the deadline and spin (yield) for the rest.
+static void wait_until(double deadline) {
+    for (;;) {
+        double left = deadline - now_s();
+        if (left <= 0) return;
+        if (left > 0.0015) std::this_thread::sleep_for(std::chrono::microseconds((long long)((left - 0.0015) * 1e6)));
+        else std::this_thread::yield();
+    }
+}
 #define CLOG(...) do { fprintf(stderr, "[coord %8.3f] ", now_s() - g_t0); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); fflush(stderr); } while (0)
 
 struct Task {
@@ -313,6 +327,9 @@ int main(int argc, char** argv) {
     // a shared 1 GbE link when all processes run on one host.  0 = unlimited.
     double ingress_mbps = a.dbl("--ingress-mbps", 0);
     double link_free_at = 0, egress_free_at = 0;  // full duplex: separate in/out timelines
+#ifdef _WIN32
+    if (ingress_mbps > 0) timeBeginPeriod(1);  // 1 ms sleep resolution for wait_until()
+#endif
     u64 size = file_size(data);
 
     std::vector<Task> tasks;
@@ -395,8 +412,7 @@ int main(int argc, char** argv) {
         if (ingress_mbps > 0) {  // same emulated link, outbound direction
             double start = std::max(s0, egress_free_at);
             egress_free_at = start + (double)(p.s.size() + sizeof(MsgHdr)) / (ingress_mbps * 1e6);
-            double wait = egress_free_at - now_s();
-            if (wait > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(wait * 1e6)));
+            wait_until(egress_free_at);
         }
         t_send += now_s() - s0;
         if (!ok) { mark_dead(w, "send failed"); return; }
@@ -449,8 +465,7 @@ int main(int argc, char** argv) {
                 if (ingress_mbps > 0) {  // the bytes occupy the link for len/bandwidth seconds
                     double start = std::max(r0, link_free_at);
                     link_free_at = start + (double)(pl.size() + sizeof(MsgHdr)) / (ingress_mbps * 1e6);
-                    double wait = link_free_at - now_s();
-                    if (wait > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(wait * 1e6)));
+                    wait_until(link_free_at);
                 }
                 double r1 = now_s();
                 w.last_seen = r1;
