@@ -389,7 +389,7 @@ static int run_coord(const Args& a) {
     std::string job = std::to_string((u64)(now_s() * 1e6));
     auto rel = [&] { return started ? now_s() - t0 : 0; };
     auto snap = [&] {
-        u64 ln = 0; for (auto& n : N) ln += n.lines;
+        u64 ln = 0; for (size_t m = 0; m < M.size(); m++) if (M[m].st == 'd') ln += mt[m].lines;  // repeated work counts once
         std::string o = "{\"title\":" + jstr("Multi-source detection (MapReduce)") + ",\"job\":\"" + job + "\",\"phase\":\"" + phase + "\",\"unit\":\"map and reduce tasks\",\"elapsed\":" +
             jnum(t_end >= 0 ? t_end : rel()) + ",\"done\":" + jint(md + rd) + ",\"total\":" + jint(M.size() + Q.size()) + ",\"lines\":" + jint(ln);
         std::string ts, ow;
@@ -452,7 +452,7 @@ static int run_coord(const Args& a) {
                 if (Q[q].st == 'd') continue;
                 Q[q].st = 'd'; Q[q].node = (int)i; rd++; n.rdone++; remote += rb; localb += lb; sum_fetch += tf; n.shuf += rb;
                 res[q] = get_alerts(r);
-                if (dash.on()) for (auto& x : res[q]) if (x.rule != R_BRUTE || res[q].size() < 40) dash.alert(rel(), rule_name(x.rule), rule_sev(x.rule), alert_subject(x), std::to_string(x.n) + (x.rule == R_BOTNET ? " addresses, from " : " events, from ") + minute_to_iso(x.minute));
+                if (dash.on()) for (auto& x : res[q]) dash.alert(rel(), rule_name(x.rule), rule_sev(x.rule), alert_subject(x), std::to_string(x.n) + (x.rule == R_BOTNET ? " addresses, from " : " events, from ") + minute_to_iso(x.minute), x.rule != R_BRUTE || res[q].size() < 40);
             } else if (ty == MM_REDFAIL) {
                 u32 q = r.get<u32>(), p = r.get<u32>(); redfails++;
                 n.reds.erase(std::remove(n.reds.begin(), n.reds.end(), (int)q), n.reds.end());

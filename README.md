@@ -119,7 +119,7 @@ its licence asks users to cite the Loghub paper.
 GPU: needs an NVIDIA driver and the NVRTC library (`pip install nvidia-cuda-nvrtc`); set `LG_NVRTC` to the DLL.
 Spark: needs Java 17 (`JAVA_HOME`) and `pip install pyspark`.
 
-    python tests\run_tests_ext.py [rules mapreduce stream failover dashboard gpu real spark]     # 41 tests
+    python tests\run_tests_ext.py [rules mapreduce stream failover dashboard gpu real spark]     # 42 tests
     python scripts\bench_ext.py engines mapreduce ablation stream failover quality real          # -> results\ext
 
 Three physical PCs: see `lan_kit\START_HERE.txt`. Linux: `make` also builds the new CPU programs, but only the

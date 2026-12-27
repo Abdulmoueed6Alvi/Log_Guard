@@ -14,7 +14,7 @@ PASS 3 nodes, 48 reducers, 64 MB tasks
 PASS 3 nodes, 1 reducers, 256 MB tasks
 PASS 3 nodes, 200 reducers, 16 MB tasks
 PASS node crash in the map phase  [4 finished maps redone]
-PASS node crash in the reduce phase  [14 finished maps redone]
+PASS node crash in the reduce phase  [13 finished maps redone]
 PASS frozen node
 PASS two of three nodes lost
 -- stream
@@ -30,14 +30,14 @@ PASS status is valid JSON and complete
 PASS hostile worker name arrives as plain text
 PASS page is served
 PASS POST is refused
+PASS shuffle job with a lost node: page totals equal the report  [24000000 lines, 1349 and 1349 alerts]
 -- real
 PASS Loghub SSH log: reference agrees  [133 alerts]
 PASS Loghub: 3 nodes == sequential
 PASS Loghub: stream == batch
-31/31 passed
 -- failover
 PASS no fault: primary writes, standby stands down
-PASS primary killed: standby finishes the job  [takeover 0.1294 s]
+PASS primary killed: standby finishes the job  [takeover 0.1612 s]
 PASS primary and one worker killed
 PASS primary frozen, wakes up later: only one report
 -- gpu
@@ -48,4 +48,4 @@ PASS GPU == CPU, auth_12M.log, 100 MB chunks
 PASS GPU == CPU, auth_48M.log, 256 MB chunks
 -- spark
 PASS Spark == lg_seq on 1M lines
-10/10 passed
+42/42 passed

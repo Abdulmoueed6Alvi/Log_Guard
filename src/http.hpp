@@ -62,11 +62,12 @@ public:
         ev_.push_back("{\"t\":" + jnum(t) + ",\"level\":\"" + level + "\",\"msg\":" + jstr(msg) + "}");
         if (ev_.size() > 60) ev_.pop_front();
     }
-    void alert(double t, const std::string& rule, const std::string& sev, const std::string& subject, const std::string& info) {
+    void alert(double t, const std::string& rule, const std::string& sev, const std::string& subject, const std::string& info, bool list = true) {
         if (!on()) return;
         std::lock_guard<std::mutex> g(mu_);
         nalerts_++;
         if (sev == "CRITICAL") ncrit_++;
+        if (!list) return;  // counted, but kept out of the short list on the page
         al_.push_back("{\"t\":" + jnum(t) + ",\"rule\":" + jstr(rule) + ",\"sev\":" + jstr(sev) + ",\"subject\":" + jstr(subject) +
                       ",\"info\":" + jstr(info) + "}");
         if (al_.size() > 200) al_.pop_front();

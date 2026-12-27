@@ -16,7 +16,7 @@ function Wait-Key { if (-not $NoPause) { Read-Host "  [Enter] to continue" | Out
 function Hash($f) { (Get-FileHash $f -Algorithm SHA256).Hash.Substring(0, 16) }
 function Show-Json($line) { $j = $line | ConvertFrom-Json; Write-Host ("  total time: {0:N2} s   lines: {1:N0}" -f $j.t_total, $j.lines) -ForegroundColor Yellow }
 
-Step "1. The data: $([math]::Round((Get-Item $Data).Length/1GB,2)) GB of SSH authentication logs (synthetic, deterministic generator)"
+Step "1. The data: $([math]::Round((Get-Item $Data).Length/1e9,2)) GB of SSH authentication logs (synthetic, deterministic generator)"
 Get-Content $Data -TotalCount 5 | ForEach-Object { Write-Host "  $_" }
 Wait-Key
 

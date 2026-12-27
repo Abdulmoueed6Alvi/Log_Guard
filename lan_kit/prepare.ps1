@@ -7,4 +7,6 @@ Write-Host "Data ban raha hai..."
 & "$here\bin\lg_gen.exe" --lines $AuthLines --out "$here\data\auth.log"
 & "$here\bin\lg_gensiem.exe" --ssh-lines $SiemLines --web-lines $SiemLines --out-ssh "$here\data\siem_ssh.log" --out-web "$here\data\siem_web.log" --truth "$here\data\truth.tsv"
 Write-Host "`nIs PC ka IP address:" -ForegroundColor Green
-Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254*" } | Select-Object InterfaceAlias, IPAddress | Format-Table -AutoSize
+$ip = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq "Up" })   # only adapters that lead to a router
+if (-not $ip) { $ip = @(Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq "Up" -and $_.InterfaceDescription -notmatch "VMware|VirtualBox|Hyper-V|WSL" }) }
+$ip | ForEach-Object { Write-Host ("  {0}   ({1})" -f ($_.IPv4Address.IPAddress -join ", "), $_.InterfaceAlias) -ForegroundColor Yellow }

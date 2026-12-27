@@ -70,6 +70,12 @@ def dashboard():
     try: urllib.request.urlopen(urllib.request.Request(u + "/", data=b"x")); ok = False
     except urllib.error.HTTPError as e: ok = e.code == 405
     check("POST is refused", ok); c.wait(20)
+    p, h = free_port(), free_port(); o = os.path.join(t, "m.txt"); MR = os.path.join(BIN, "lg_mr" + EXE)
+    c = subprocess.Popen([MR, "coord", "--data", S12, "--port", str(p), "--bind", "127.0.0.1", "--expect", "3", "--out", o, "--http", str(h), "--http-linger", "4"], **q)
+    ws = [subprocess.Popen([MR, "node", "--coord", f"127.0.0.1:{p}", "--data", S12, "--threads", "4", "--name", f"n{i}"] + (["--die-after-maps", "4"] if i == 1 else []), **q) for i in range(3)]
+    for w in ws: w.wait(60)
+    time.sleep(0.5); s = json.load(urllib.request.urlopen(f"http://127.0.0.1:{h}/api/status")); n = len(ref.report_keys(o))
+    check("shuffle job with a lost node: page totals equal the report", s["phase"] == "done" and s["lines"] == 24_000_000 and s["n_alerts"] == n and any(x["state"] == "dead" for x in s["nodes"]), f"{s['lines']} lines, {s['n_alerts']} and {n} alerts"); c.wait(20)
 
 def gpu():
     t = tmp("gpu"); o, b = os.path.join(t, "g.txt"), os.path.join(t, "b.txt"); env = dict(os.environ)

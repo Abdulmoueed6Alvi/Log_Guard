@@ -98,7 +98,7 @@ function show(d){
   const lg=$('leg');lg.replaceChildren(...nd.map((n,i)=>{const s=el('span'),k=el('i');k.style.background=col(i);s.append(k,n.name);return s}));
   const tot=nd.reduce((a,n)=>a+n.lines,0)||1;
   $('nodes').replaceChildren(...nd.map(n=>{const r=el('tr'),st=STATE[n.state]||STATE.alive,q=el('td');q.append(dot(st[0],st[1]));
-    r.append(el('td',n.name),q,el('td',n.threads,'n'),el('td',n.done,'n'),el('td',n.busy,'n'),el('td',fmt(n.lines),'n'),el('td',Math.round(n.lines/tot*100)+'%','n'),el('td',n.info||'','muted'));return r}));
+    r.append(el('td',n.name),q,el('td',n.threads||'-','n'),el('td',n.done,'n'),el('td',n.busy,'n'),el('td',fmt(n.lines),'n'),el('td',Math.round(n.lines/tot*100)+'%','n'),el('td',n.info||'','muted'));return r}));
   $('ev').replaceChildren(...(d.events||[]).slice().reverse().map(e=>{const r=el('div');r.append(el('time',e.t.toFixed(2)+' s'),(e.level==='bad'?'✕ ':e.level==='good'?'✓ ':'')+e.msg);return r}));
   const key=(d.n_alerts||0)+'/'+(d.n_critical||0)+d.job;
   if(key!==shown){shown=key;$('al').replaceChildren(...(d.alerts||[]).slice().reverse().map(a=>{const r=el('tr'),s=SEV[a.sev]||SEV.HIGH,q=el('td');q.append(dot(s[0],s[1]));
