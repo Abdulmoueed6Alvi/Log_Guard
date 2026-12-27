@@ -12,6 +12,7 @@ typedef SOCKET sock_t;
 #define LG_BADSOCK INVALID_SOCKET
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -158,6 +159,34 @@ inline sock_t tcp_connect(const std::string& host, int port) {
     if (s != LG_BADSOCK && ::connect(s, res->ai_addr, (int)res->ai_addrlen) != 0) { LG_CLOSESOCK(s); s = LG_BADSOCK; }
     freeaddrinfo(res);
     if (s != LG_BADSOCK) set_nodelay(s);
+    return s;
+}
+
+// connect() to a dead local port takes about 2 s on Windows; give up earlier.
+inline sock_t tcp_connect_fast(const std::string& ip, int port, int ms) {
+    net_init();
+    sock_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == LG_BADSOCK) return s;
+    sockaddr_in a{};
+    a.sin_family = AF_INET; a.sin_port = htons((unsigned short)port);
+    inet_pton(AF_INET, ip.c_str(), &a.sin_addr);
+#ifdef _WIN32
+    u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
+#else
+    int fl = fcntl(s, F_GETFL, 0); fcntl(s, F_SETFL, fl | O_NONBLOCK);
+#endif
+    ::connect(s, (sockaddr*)&a, sizeof a);
+    fd_set w; FD_ZERO(&w); FD_SET(s, &w);
+    timeval tv{ms / 1000, (ms % 1000) * 1000};
+    int err = 0; socklen_t n = sizeof err;
+    bool ok = select((int)s + 1, nullptr, &w, nullptr, &tv) > 0 && getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &n) == 0 && err == 0;
+    if (!ok) { LG_CLOSESOCK(s); return LG_BADSOCK; }
+#ifdef _WIN32
+    nb = 0; ioctlsocket(s, FIONBIO, &nb);
+#else
+    fcntl(s, F_SETFL, fl);
+#endif
+    set_nodelay(s);
     return s;
 }
 

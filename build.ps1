@@ -2,7 +2,7 @@
 # Binaries are statically linked so they can be copied to other lab PCs
 # that do not have MSYS2 installed.
 #   powershell -ExecutionPolicy Bypass -File build.ps1
-param([string]$Gxx = "C:\msys64\ucrt64\bin\g++.exe")
+param([string]$Gxx = "C:\msys64\ucrt64\bin\g++.exe", [string]$Only = "")
 $ErrorActionPreference = "Stop"
 $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
 $root = $PSScriptRoot
@@ -20,9 +20,15 @@ $targets = @(
   @{ out = "lg_fsbench"; src = "fs_bench.cpp";  flags = @("-fopenmp") },
   @{ out = "lg_coord"; src = "coordinator.cpp"; flags = @("-fopenmp", "-DLG_PARALLEL_SORT", "-lws2_32", "-lwinmm") },
   @{ out = "lg_worker"; src = "worker.cpp";     flags = @("-fopenmp", "-lws2_32") },
-  @{ out = "lg_prof";  src = "prof.cpp";        flags = @("-fopenmp") }
+  @{ out = "lg_prof";  src = "prof.cpp";        flags = @("-fopenmp") },
+  @{ out = "lg_gensiem"; src = "gen_siem.cpp";  flags = @("-fopenmp") },
+  @{ out = "lg_mr";    src = "mr.cpp";          flags = @("-fopenmp", "-lws2_32") },
+  @{ out = "lg_stream"; src = "stream.cpp";     flags = @("-fopenmp", "-lws2_32", "-lwinmm") },
+  @{ out = "lg_gpu";   src = "gpu.cpp";         flags = @("-fopenmp", "-DLG_PARALLEL_SORT") }
 )
+if (Get-Command python -ErrorAction SilentlyContinue) { python "$root\scripts\embed_dashboard.py" | Out-Null }
 foreach ($t in $targets) {
+  if ($Only -and ($Only.Split(",") -notcontains $t.out)) { continue }
   $src = "$root\src\$($t.src)"
   if (-not (Test-Path $src)) { Write-Host "skip $($t.out) (no source yet)"; continue }
   $cargs = $common + @($src, "-o", "$root\bin\$($t.out).exe") + $t.flags
