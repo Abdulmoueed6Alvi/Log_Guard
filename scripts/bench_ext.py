@@ -1,5 +1,5 @@
 """Benchmarks of the extended system.  python scripts/bench_ext.py part [part ...]
-parts: engines mapreduce ablation stream failover quality real      -> results/ext/<part>.json (every run is kept)"""
+parts: engines mapreduce ablation stream stream_affinity failover quality real      -> results/ext/<part>.json (every run is kept)"""
 import glob, hashlib, json, os, statistics as stt, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); os.chdir(ROOT); sys.path[:0] = ["scripts", "tests"]
 from cluster import BIN, EXE, run_cluster
@@ -74,6 +74,21 @@ def stream():
         add(f"rate {q}", run_stream(S, P, 3, rate=q, extra=["--max-lines", str(min(24_000_000, q * 8))], log_dir=T), False)
     for r in range(3):
         add("crash", run_stream(S, P, 3, rate=2_000_000, kill=1, kill_after=3, log_dir=T)); add("freeze", run_stream(S, P, 3, rate=2_000_000, freeze=1, kill_after=3, log_dir=T))
+
+def stream_affinity():
+    """Windows, i9-13980HX only: agent fixed to the fast cores (logical 0-15) or to the slow ones (16-31)."""
+    import ctypes, stream_cluster as sc
+    k = ctypes.windll.kernel32; k.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]; Popen = subprocess.Popen; mask = 0; rows = []
+    class Pinned(Popen):
+        def __init__(s, cmd, **kw):
+            super().__init__(cmd, **kw)
+            if cmd[1] == "agent": assert k.SetProcessAffinityMask(int(s._handle), mask)
+    sc.subprocess.Popen = Pinned
+    try:
+        for _ in range(3):
+            for n, mask in (("P-cores", 0xFFFF), ("E-cores", 0xFFFF0000)):
+                j = run_stream(S, T + "/s.txt", 3, rate=0, log_dir=T); rows.append({"agent_on": n, **j}); save("stream_affinity", rows); print(n, j["lines_per_s"], flush=True)
+    finally: sc.subprocess.Popen = Popen
 
 def failover():
     f = A("48M"); rows = []; h = None
