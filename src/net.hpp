@@ -39,7 +39,8 @@ enum MsgType : u32 { M_HELLO = 1, M_TASK = 2, M_RESULT = 3, M_HEARTBEAT = 4, M_S
     M_REPL_RESULT = 10, // primary -> standby: one accepted task result
     M_REPL_DONE = 11,   // primary -> standby: report written, stand down
     M_PROBE = 12,       // old primary -> standby: which epoch are you in?
-    M_STALE = 13 };     // worker -> old primary: a newer coordinator exists
+    M_STALE = 13,
+    M_CRASH = 14 };     // coordinator -> worker: crash now (tests on real PCs; needs --allow-test-crash)     // worker -> old primary: a newer coordinator exists
 constexpr u32 NET_MAGIC = 0x4C474E31;  // "LGN1"
 struct MsgHdr { u32 magic; u32 type; u64 len; };
 
@@ -141,6 +142,10 @@ inline std::vector<std::pair<std::string, int>> parse_addrs(const std::string& s
         i = j + 1;
     }
     return v;
+}
+// --allow PC1,PC2: only these nodes take part (scaling runs with idle PCs around)
+inline bool name_allowed(const std::string& list, const std::string& name) {
+    return list.empty() || ("," + list + ",").find("," + name + ",") != std::string::npos;
 }
 inline std::string peer_ip(sock_t s) {
     sockaddr_in a{};

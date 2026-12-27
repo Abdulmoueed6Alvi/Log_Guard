@@ -30,7 +30,7 @@ static double g_t0 = now_s();
 static std::string g_who = "mr";
 #define LOG(...) do { char lb_[600]; snprintf(lb_, sizeof lb_, __VA_ARGS__); fprintf(stderr, "[%s %8.3f] %s\n", g_who.c_str(), now_s() - g_t0, lb_); fflush(stderr); } while (0)
 
-enum MrMsg : u32 { MM_HELLO = 100, MM_MAP, MM_MAPDONE, MM_REDUCE, MM_REDDONE, MM_REDFAIL, MM_HB, MM_BYE, MM_FETCH, MM_CHUNK };
+enum MrMsg : u32 { MM_HELLO = 100, MM_MAP, MM_MAPDONE, MM_REDUCE, MM_REDDONE, MM_REDFAIL, MM_HB, MM_BYE, MM_FETCH, MM_CHUNK, MM_CRASH };
 
 struct Split { u32 file; u64 b, e; };
 static std::vector<std::string> split_list(const std::string& s) {
@@ -349,6 +349,7 @@ static int run_node(const Args& a) {
     u32 ty; std::string pl; bool bye = false;
     while (recv_msg(s, ty, pl)) {
         if (ty == MM_BYE) { bye = true; break; }
+        if (ty == MM_CRASH) { if (a.has("--allow-test-crash")) { LOG("FAULT: crash ordered by the coordinator"); std::_Exit(3); } continue; }
         std::lock_guard<std::mutex> g(qmu);
         if (ty == MM_MAP) maps.push_back(pl); else if (ty == MM_REDUCE) reds.push_back(pl);
         qcv.notify_all();
@@ -383,6 +384,7 @@ static int run_coord(const Args& a) {
     LOG("%zu file(s), %.1f MB, %zu map tasks, %d reduce tasks", files.size(), total / 1e6, sp.size(), R);
     bool started = false; double t0 = 0, t_map = 0, t_end = -1;
     size_t md = 0, rd = 0; u64 remote = 0, localb = 0, remaps = 0, redfails = 0, mapout = 0; int losses = 0;
+    const std::string crash_node = a.get("--crash-node", ""); bool crash_sent = false;
     double sum_fetch = 0; std::string phase = "waiting";
     std::string job = std::to_string((u64)(now_s() * 1e6));
     auto rel = [&] { return started ? now_s() - t0 : 0; };
@@ -426,7 +428,8 @@ static int run_coord(const Args& a) {
                 PReader r(pl); Node n; n.s = c; n.name = r.str(); n.threads = (int)r.get<u32>(); n.dport = (int)r.get<u32>(); n.ip = peer_ip(c); n.seen = now_s();
                 std::vector<u64> sz(r.get<u32>());
                 for (auto& x : sz) x = r.get<u64>();
-                if (sz != sizes) { LOG("%s rejected: its copy of the logs has a different size", n.name.c_str()); LG_CLOSESOCK(c); }
+                if (!name_allowed(a.get("--allow", ""), n.name)) LG_CLOSESOCK(c);
+                else if (sz != sizes) { LOG("%s rejected: its copy of the logs has a different size", n.name.c_str()); LG_CLOSESOCK(c); }
                 else { N.push_back(n); LOG("%s joined from %s", n.name.c_str(), n.ip.c_str()); dash.event(rel(), "good", n.name + " joined"); }
             } else LG_CLOSESOCK(c);
         }
@@ -460,6 +463,8 @@ static int run_coord(const Args& a) {
         for (size_t i = 0; i < N.size(); i++) if (N[i].alive && now_s() - N[i].seen > hb) drop(i, "no heartbeat");
         int alive = 0; for (auto& n : N) alive += n.alive;
         if (!started) { if (alive < expect) continue; started = true; t0 = now_s(); phase = "map"; LOG("job started on %d node(s)", alive); }
+        if (!crash_sent && !crash_node.empty() && md >= (size_t)a.num("--crash-after-maps", 10))
+            for (auto& n : N) if (n.alive && n.name == crash_node) { crash_sent = true; LOG("ordering %s to crash", n.name.c_str()); send_msg(n.s, MM_CRASH, ""); }
         // ---- assign
         size_t nm = 0;
         for (size_t round = 0; md < M.size() && round < 2; round++)

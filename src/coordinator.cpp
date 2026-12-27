@@ -74,7 +74,7 @@ struct Task {
     double t_start = 0, dur = 0;
 };
 struct WorkerC {
-    int id = 0; sock_t s = LG_BADSOCK; std::string name; int threads = 0; u64 local_size = 0;
+    int id = 0; sock_t s = LG_BADSOCK; std::string name, ip; int threads = 0; u64 local_size = 0;
     bool alive = true, suspected = false; double last_seen = 0, joined = 0, t_suspect = -1;
     std::vector<int> inflight;
     u64 tasks_done = 0, bytes_in = 0, bytes_out = 0, lines = 0;
@@ -422,6 +422,10 @@ int main(int argc, char** argv) {
     double t_start = 0;
     m.start();
 
+    const std::string allow = a.get("--allow", ""), crash_worker = a.get("--crash-worker", "");
+    const size_t crash_after = (size_t)a.num("--crash-after-results", 10);
+    const long long die_after = a.num("--die-after-results", -1);
+    bool crash_sent = false;
     // ---- high availability + dashboard state
     const std::string standby_of = a.get("--standby-of", "");
     const bool ha = a.has("--ha") || !standby_of.empty();
@@ -438,12 +442,13 @@ int main(int argc, char** argv) {
     else if (http) CLOG("dashboard: cannot listen on port %d", http);
     auto rel = [&] { return started ? now_s() - t_start : 0.0; };
     std::string phase = "waiting";
-    double t_end = -1;
+    double t_end = -1; std::string report_hash;
     auto snapshot = [&] {
         std::string o = "{\"title\":" + jstr("Failed-login analysis of " + data) + ",\"job\":\"" + std::to_string(job) + "\",\"phase\":\"" + phase + "\",\"unit\":\"tasks\"";
         if (ha) o += std::string(",\"role\":\"") + (is_standby ? "standby" : was_standby ? "new primary" : "primary") + "\",\"epoch\":" + jint(epoch);
         u64 ln = repl_lines;
         for (auto& w : W) ln += w.lines;
+        if (!report_hash.empty()) o += ",\"report_hash\":\"" + report_hash + "\",\"t_takeover\":" + jnum(t_takeover) + ",\"replicated\":" + jint(replicated);
         o += ",\"elapsed\":" + jnum(t_end >= 0 ? t_end : rel()) + ",\"done\":" + jint(done_count) + ",\"total\":" + jint(tasks.size()) + ",\"lines\":" + jint(ln);
         std::string st, ow;
         for (auto& t : tasks) {
@@ -640,7 +645,9 @@ int main(int argc, char** argv) {
                     WorkerC w;
                     w.id = (int)W.size(); w.s = cs; w.name = pr.str(); w.threads = (int)pr.get<u32>(); w.local_size = pr.get<u64>();
                     w.last_seen = w.joined = now;
-                    if (!ship && w.local_size != size) {
+                    w.ip = peer_ip(cs);
+                    if (!name_allowed(allow, w.name)) { send_msg(cs, M_NOTLEADER, std::string()); LG_CLOSESOCK(cs); }
+                    else if (!ship && w.local_size != size) {
                         CLOG("rejecting %s: local replica is %llu bytes, expected %llu", w.name.c_str(), (unsigned long long)w.local_size, (unsigned long long)size);
                         LG_CLOSESOCK(cs);
                     } else {
@@ -725,6 +732,9 @@ int main(int argc, char** argv) {
             t_start = now_s();
             CLOG("%d worker(s) connected - job started", alive_count());
         }
+        if (die_after >= 0 && started && (long long)done_count >= die_after) { CLOG("FAULT INJECTION: coordinator crash after %zu results", done_count); std::_Exit(3); }
+        if (!crash_worker.empty() && !crash_sent && done_count >= crash_after)
+            for (auto& w : W) if (w.alive && w.name == crash_worker) { crash_sent = true; CLOG("ordering %s to crash", w.name.c_str()); send_msg(w.s, M_CRASH, std::string()); }
         // ---- scheduling: fill every alive worker up to `inflight` tasks
         auto orphaned = [&](const Task& t) {  // every runner of the task is suspected
             if (t.done || t.runners.empty()) return false;
@@ -781,6 +791,7 @@ int main(int argc, char** argv) {
     FinalTimes ft;
     std::string rep = build_report(m.global, &ft);
     write_file(outp, rep);
+    { char hb[32]; snprintf(hb, sizeof hb, "%016llx", (unsigned long long)fnv1a(rep.data(), rep.size())); report_hash = hb; }
     for (auto& rp : reps) rp->finish(m);  // only now may the standby stand down
     LG_CLOSESOCK(ls);
     double t_final = now_s() - f0;
@@ -827,16 +838,16 @@ int main(int argc, char** argv) {
     js = b;
     size_t rs = 0; u64 rb = 0;
     for (auto& rp : reps) { rs += rp->sent; rb += rp->bytes; }
-    snprintf(b, sizeof b, "\"epoch\":%u,\"ha\":%s,\"took_over\":%s,\"t_takeover\":%.4f,\"replicated_in\":%zu,\"replicated_out\":%zu,\"repl_bytes\":%llu,",
-             epoch, ha ? "true" : "false", was_standby ? "true" : "false", t_takeover, replicated, rs, (unsigned long long)rb);
+    snprintf(b, sizeof b, "\"report_hash\":\"%s\",\"epoch\":%u,\"ha\":%s,\"took_over\":%s,\"t_takeover\":%.4f,\"replicated_in\":%zu,\"replicated_out\":%zu,\"repl_bytes\":%llu,",
+             report_hash.c_str(), epoch, ha ? "true" : "false", was_standby ? "true" : "false", t_takeover, replicated, rs, (unsigned long long)rb);
     js += b;
     js += "\"per_worker\":[";
     for (size_t i = 0; i < W.size(); i++) {
         auto& w = W[i];
         snprintf(b, sizeof b,
-                 "%s{\"id\":%d,\"name\":\"%s\",\"threads\":%d,\"alive\":%s,\"tasks\":%llu,\"lines\":%llu,\"compute\":%.4f,"
+                 "%s{\"id\":%d,\"name\":\"%s\",\"threads\":%d,\"alive\":%s,\"ip\":\"%s\",\"tasks\":%llu,\"lines\":%llu,\"compute\":%.4f,"
                  "\"send\":%.4f,\"idle\":%.4f,\"bytes_in\":%llu,\"bytes_out\":%llu}",
-                 i ? "," : "", w.id, w.name.c_str(), w.threads, w.alive ? "true" : "false", (unsigned long long)w.tasks_done,
+                 i ? "," : "", w.id, w.name.c_str(), w.threads, w.alive ? "true" : "false", w.ip.c_str(), (unsigned long long)w.tasks_done,
                  (unsigned long long)w.lines, w.task_compute, w.send, w.wait, (unsigned long long)w.bytes_in,
                  (unsigned long long)w.bytes_out);
         js += b;

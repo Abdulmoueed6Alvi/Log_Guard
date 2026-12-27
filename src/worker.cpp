@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
                 LG_CLOSESOCK(s);
                 if (!serve && now_s() - t_lost > std::max(15.0, reconnect_sec)) { WLOG("no active coordinator"); return 2; }
                 ai = (ai + 1) % addrs.size();
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                std::this_thread::sleep_for(std::chrono::milliseconds(ha ? 50 : 200));
                 continue;
             }
             set_recv_timeout(s, ha ? (int)(coord_timeout * 1000) : 0);
@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
             u32 type; std::string payload;
             while (!stop) {
                 if (!recv_msg(s, type, payload)) break;
+                if (type == M_CRASH && a.has("--allow-test-crash")) { WLOG("FAULT INJECTION: crash ordered by the coordinator"); std::_Exit(3); }
                 if (type == M_SHUTDOWN) { shutdown = true; break; }
                 if (type == M_TASK) {
                     PReader r(payload);
