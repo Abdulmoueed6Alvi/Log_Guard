@@ -1,0 +1,762 @@
+[
+ {
+  "data": "12M",
+  "engine": "sequential",
+  "t": 2.0334,
+  "detail": {
+   "t_read": 0.263,
+   "t_parse_agg": 1.6087,
+   "t_sort": 0.1439,
+   "t_detect": 0.0109,
+   "t_format": 0.0002,
+   "t_finalize": 0.156,
+   "t_write": 0.0002,
+   "t_total": 2.0334
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 8 threads",
+  "t": 0.5073,
+  "detail": {
+   "t_scan": 0.4371,
+   "t_merge": 0.0274,
+   "t_sort": 0.0243,
+   "t_detect": 0.0,
+   "t_format": 0.0003,
+   "t_finalize": 0.0245,
+   "t_write": 0.0003,
+   "t_total": 0.5073
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 24 threads",
+  "t": 0.3547,
+  "detail": {
+   "t_scan": 0.2383,
+   "t_merge": 0.0581,
+   "t_sort": 0.0173,
+   "t_detect": 0.0,
+   "t_format": 0.0004,
+   "t_finalize": 0.0177,
+   "t_write": 0.0003,
+   "t_total": 0.3547
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "3 nodes x 8 threads",
+  "t": 0.3811,
+  "detail": {
+   "t_total": 0.3811,
+   "t_dist": 0.3558,
+   "t_merge_tail": 0.005,
+   "t_merge_busy": 0.1345,
+   "t_finalize": 0.0201,
+   "t_sort": 0.0191,
+   "t_coord_send": 0.0021,
+   "t_coord_recv": 0.0438,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 0.5067,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "GPU",
+  "t": 0.317,
+  "detail": {
+   "t_total": 0.317,
+   "t_read": 0.0977,
+   "t_gpu": 0.1462,
+   "t_back": 0.1134,
+   "t_report": 0.0212,
+   "t_init": 0.1436
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "sequential",
+  "t": 2.1985,
+  "detail": {
+   "t_read": 0.2778,
+   "t_parse_agg": 1.7342,
+   "t_sort": 0.1641,
+   "t_detect": 0.0098,
+   "t_format": 0.0002,
+   "t_finalize": 0.1753,
+   "t_write": 0.0002,
+   "t_total": 2.1985
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 8 threads",
+  "t": 0.4066,
+  "detail": {
+   "t_scan": 0.3415,
+   "t_merge": 0.0263,
+   "t_sort": 0.0216,
+   "t_detect": 0.0,
+   "t_format": 0.0003,
+   "t_finalize": 0.0219,
+   "t_write": 0.0002,
+   "t_total": 0.4066
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 24 threads",
+  "t": 0.3394,
+  "detail": {
+   "t_scan": 0.2318,
+   "t_merge": 0.0533,
+   "t_sort": 0.0177,
+   "t_detect": 0.0,
+   "t_format": 0.0004,
+   "t_finalize": 0.0182,
+   "t_write": 0.0003,
+   "t_total": 0.3394
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "3 nodes x 8 threads",
+  "t": 0.3816,
+  "detail": {
+   "t_total": 0.3816,
+   "t_dist": 0.3555,
+   "t_merge_tail": 0.005,
+   "t_merge_busy": 0.1334,
+   "t_finalize": 0.0209,
+   "t_sort": 0.0201,
+   "t_coord_send": 0.002,
+   "t_coord_recv": 0.0329,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 0.4958,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "GPU",
+  "t": 0.3161,
+  "detail": {
+   "t_total": 0.3161,
+   "t_read": 0.1006,
+   "t_gpu": 0.1476,
+   "t_back": 0.1132,
+   "t_report": 0.0212,
+   "t_init": 0.1311
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "sequential",
+  "t": 2.1588,
+  "detail": {
+   "t_read": 0.2851,
+   "t_parse_agg": 1.7077,
+   "t_sort": 0.1462,
+   "t_detect": 0.0096,
+   "t_format": 0.0002,
+   "t_finalize": 0.157,
+   "t_write": 0.0002,
+   "t_total": 2.1588
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 8 threads",
+  "t": 0.4538,
+  "detail": {
+   "t_scan": 0.3806,
+   "t_merge": 0.0303,
+   "t_sort": 0.0247,
+   "t_detect": 0.0,
+   "t_format": 0.0003,
+   "t_finalize": 0.025,
+   "t_write": 0.0002,
+   "t_total": 0.4538
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 24 threads",
+  "t": 0.3617,
+  "detail": {
+   "t_scan": 0.2469,
+   "t_merge": 0.0553,
+   "t_sort": 0.0181,
+   "t_detect": 0.0,
+   "t_format": 0.0004,
+   "t_finalize": 0.0185,
+   "t_write": 0.0003,
+   "t_total": 0.3617
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "3 nodes x 8 threads",
+  "t": 0.4064,
+  "detail": {
+   "t_total": 0.4064,
+   "t_dist": 0.38,
+   "t_merge_tail": 0.0054,
+   "t_merge_busy": 0.1379,
+   "t_finalize": 0.0208,
+   "t_sort": 0.0201,
+   "t_coord_send": 0.002,
+   "t_coord_recv": 0.0709,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 0.5186,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "GPU",
+  "t": 0.3156,
+  "detail": {
+   "t_total": 0.3156,
+   "t_read": 0.0979,
+   "t_gpu": 0.1455,
+   "t_back": 0.1145,
+   "t_report": 0.0215,
+   "t_init": 0.137
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 8 threads",
+  "t": 0.4587,
+  "detail": {
+   "t_scan": 0.3823,
+   "t_merge": 0.0298,
+   "t_sort": 0.0252,
+   "t_detect": 0.0,
+   "t_format": 0.0002,
+   "t_finalize": 0.0254,
+   "t_write": 0.0003,
+   "t_total": 0.4587
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 24 threads",
+  "t": 0.3584,
+  "detail": {
+   "t_scan": 0.2408,
+   "t_merge": 0.0572,
+   "t_sort": 0.0207,
+   "t_detect": 0.0,
+   "t_format": 0.0005,
+   "t_finalize": 0.0213,
+   "t_write": 0.0003,
+   "t_total": 0.3584
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "3 nodes x 8 threads",
+  "t": 0.4711,
+  "detail": {
+   "t_total": 0.4711,
+   "t_dist": 0.447,
+   "t_merge_tail": 0.0047,
+   "t_merge_busy": 0.1449,
+   "t_finalize": 0.0191,
+   "t_sort": 0.0184,
+   "t_coord_send": 0.0015,
+   "t_coord_recv": 0.0403,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 0.4479,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "GPU",
+  "t": 0.3825,
+  "detail": {
+   "t_total": 0.3825,
+   "t_read": 0.1313,
+   "t_gpu": 0.149,
+   "t_back": 0.1702,
+   "t_report": 0.021,
+   "t_init": 0.1214
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 8 threads",
+  "t": 0.4849,
+  "detail": {
+   "t_scan": 0.4086,
+   "t_merge": 0.0289,
+   "t_sort": 0.0255,
+   "t_detect": 0.0,
+   "t_format": 0.0002,
+   "t_finalize": 0.0257,
+   "t_write": 0.0002,
+   "t_total": 0.4849
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "OpenMP, 24 threads",
+  "t": 0.3584,
+  "detail": {
+   "t_scan": 0.2421,
+   "t_merge": 0.0571,
+   "t_sort": 0.0182,
+   "t_detect": 0.0,
+   "t_format": 0.0004,
+   "t_finalize": 0.0186,
+   "t_write": 0.0004,
+   "t_total": 0.3584
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "3 nodes x 8 threads",
+  "t": 0.3987,
+  "detail": {
+   "t_total": 0.3987,
+   "t_dist": 0.3728,
+   "t_merge_tail": 0.0053,
+   "t_merge_busy": 0.1486,
+   "t_finalize": 0.0203,
+   "t_sort": 0.0196,
+   "t_coord_send": 0.0025,
+   "t_coord_recv": 0.051,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 0.5408,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "GPU",
+  "t": 0.3163,
+  "detail": {
+   "t_total": 0.3163,
+   "t_read": 0.0948,
+   "t_gpu": 0.1469,
+   "t_back": 0.1147,
+   "t_report": 0.0207,
+   "t_init": 0.1232
+  }
+ },
+ {
+  "data": "12M",
+  "engine": "Spark, first run with start-up",
+  "t": 24.195
+ },
+ {
+  "data": "12M",
+  "engine": "Spark, warm",
+  "t": 10.1826
+ },
+ {
+  "data": "12M",
+  "engine": "Spark, warm",
+  "t": 9.3268
+ },
+ {
+  "data": "12M",
+  "engine": "Spark, warm",
+  "t": 9.229
+ },
+ {
+  "data": "48M",
+  "engine": "sequential",
+  "t": 8.9333,
+  "detail": {
+   "t_read": 1.042,
+   "t_parse_agg": 7.1463,
+   "t_sort": 0.6906,
+   "t_detect": 0.044,
+   "t_format": 0.0006,
+   "t_finalize": 0.739,
+   "t_write": 0.0003,
+   "t_total": 8.9333
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 8 threads",
+  "t": 1.7496,
+  "detail": {
+   "t_scan": 1.491,
+   "t_merge": 0.1236,
+   "t_sort": 0.1043,
+   "t_detect": 0.0,
+   "t_format": 0.0007,
+   "t_finalize": 0.105,
+   "t_write": 0.0004,
+   "t_total": 1.7496
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 24 threads",
+  "t": 1.214,
+  "detail": {
+   "t_scan": 0.9266,
+   "t_merge": 0.1577,
+   "t_sort": 0.0662,
+   "t_detect": 0.0,
+   "t_format": 0.0012,
+   "t_finalize": 0.0674,
+   "t_write": 0.0005,
+   "t_total": 1.214
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "3 nodes x 8 threads",
+  "t": 1.4942,
+  "detail": {
+   "t_total": 1.4942,
+   "t_dist": 1.4121,
+   "t_merge_tail": 0.005,
+   "t_merge_busy": 0.704,
+   "t_finalize": 0.0769,
+   "t_sort": 0.0754,
+   "t_coord_send": 0.0109,
+   "t_coord_recv": 0.2671,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 2.6509,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "GPU",
+  "t": 0.9809,
+  "detail": {
+   "t_total": 0.9809,
+   "t_read": 0.3975,
+   "t_gpu": 0.5799,
+   "t_back": 0.2711,
+   "t_report": 0.0945,
+   "t_init": 0.131
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "sequential",
+  "t": 9.018,
+  "detail": {
+   "t_read": 1.0533,
+   "t_parse_agg": 7.2228,
+   "t_sort": 0.6924,
+   "t_detect": 0.039,
+   "t_format": 0.0006,
+   "t_finalize": 0.7355,
+   "t_write": 0.0002,
+   "t_total": 9.018
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 8 threads",
+  "t": 1.6485,
+  "detail": {
+   "t_scan": 1.394,
+   "t_merge": 0.1251,
+   "t_sort": 0.0976,
+   "t_detect": 0.0,
+   "t_format": 0.0011,
+   "t_finalize": 0.0987,
+   "t_write": 0.0005,
+   "t_total": 1.6485
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 24 threads",
+  "t": 1.1979,
+  "detail": {
+   "t_scan": 0.9097,
+   "t_merge": 0.1581,
+   "t_sort": 0.076,
+   "t_detect": 0.0,
+   "t_format": 0.0011,
+   "t_finalize": 0.0772,
+   "t_write": 0.0005,
+   "t_total": 1.1979
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "3 nodes x 8 threads",
+  "t": 1.445,
+  "detail": {
+   "t_total": 1.445,
+   "t_dist": 1.3643,
+   "t_merge_tail": 0.0051,
+   "t_merge_busy": 0.7228,
+   "t_finalize": 0.0754,
+   "t_sort": 0.0738,
+   "t_coord_send": 0.0111,
+   "t_coord_recv": 0.2062,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 2.7002,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "GPU",
+  "t": 0.9464,
+  "detail": {
+   "t_total": 0.9464,
+   "t_read": 0.3661,
+   "t_gpu": 0.5796,
+   "t_back": 0.2453,
+   "t_report": 0.0876,
+   "t_init": 0.1282
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "sequential",
+  "t": 8.8987,
+  "detail": {
+   "t_read": 1.0845,
+   "t_parse_agg": 7.0833,
+   "t_sort": 0.6807,
+   "t_detect": 0.0382,
+   "t_format": 0.001,
+   "t_finalize": 0.7252,
+   "t_write": 0.0003,
+   "t_total": 8.8987
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 8 threads",
+  "t": 1.6544,
+  "detail": {
+   "t_scan": 1.4084,
+   "t_merge": 0.1193,
+   "t_sort": 0.0957,
+   "t_detect": 0.0,
+   "t_format": 0.0008,
+   "t_finalize": 0.0965,
+   "t_write": 0.0005,
+   "t_total": 1.6544
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 24 threads",
+  "t": 1.1927,
+  "detail": {
+   "t_scan": 0.9027,
+   "t_merge": 0.1534,
+   "t_sort": 0.0726,
+   "t_detect": 0.0,
+   "t_format": 0.0012,
+   "t_finalize": 0.0738,
+   "t_write": 0.0003,
+   "t_total": 1.1927
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "3 nodes x 8 threads",
+  "t": 1.4914,
+  "detail": {
+   "t_total": 1.4914,
+   "t_dist": 1.4018,
+   "t_merge_tail": 0.0082,
+   "t_merge_busy": 0.7228,
+   "t_finalize": 0.0812,
+   "t_sort": 0.0796,
+   "t_coord_send": 0.0108,
+   "t_coord_recv": 0.2278,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 2.6841,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "GPU",
+  "t": 0.9544,
+  "detail": {
+   "t_total": 0.9544,
+   "t_read": 0.3819,
+   "t_gpu": 0.5821,
+   "t_back": 0.25,
+   "t_report": 0.0892,
+   "t_init": 0.1245
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 8 threads",
+  "t": 1.7616,
+  "detail": {
+   "t_scan": 1.4963,
+   "t_merge": 0.1211,
+   "t_sort": 0.1052,
+   "t_detect": 0.0,
+   "t_format": 0.0015,
+   "t_finalize": 0.1067,
+   "t_write": 0.0003,
+   "t_total": 1.7616
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 24 threads",
+  "t": 1.2169,
+  "detail": {
+   "t_scan": 0.9144,
+   "t_merge": 0.1556,
+   "t_sort": 0.0851,
+   "t_detect": 0.0,
+   "t_format": 0.0012,
+   "t_finalize": 0.0863,
+   "t_write": 0.0004,
+   "t_total": 1.2169
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "3 nodes x 8 threads",
+  "t": 1.4342,
+  "detail": {
+   "t_total": 1.4342,
+   "t_dist": 1.3576,
+   "t_merge_tail": 0.0021,
+   "t_merge_busy": 0.7059,
+   "t_finalize": 0.0743,
+   "t_sort": 0.0728,
+   "t_coord_send": 0.0104,
+   "t_coord_recv": 0.2644,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 2.6503,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "GPU",
+  "t": 0.9673,
+  "detail": {
+   "t_total": 0.9673,
+   "t_read": 0.3643,
+   "t_gpu": 0.579,
+   "t_back": 0.2644,
+   "t_report": 0.0915,
+   "t_init": 0.1337
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 8 threads",
+  "t": 1.8143,
+  "detail": {
+   "t_scan": 1.5383,
+   "t_merge": 0.1292,
+   "t_sort": 0.11,
+   "t_detect": 0.0,
+   "t_format": 0.0012,
+   "t_finalize": 0.1112,
+   "t_write": 0.0003,
+   "t_total": 1.8143
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "OpenMP, 24 threads",
+  "t": 1.2197,
+  "detail": {
+   "t_scan": 0.9171,
+   "t_merge": 0.1571,
+   "t_sort": 0.0773,
+   "t_detect": 0.0,
+   "t_format": 0.0012,
+   "t_finalize": 0.0785,
+   "t_write": 0.0004,
+   "t_total": 1.2197
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "3 nodes x 8 threads",
+  "t": 1.5323,
+  "detail": {
+   "t_total": 1.5323,
+   "t_dist": 1.4467,
+   "t_merge_tail": 0.002,
+   "t_merge_busy": 0.7354,
+   "t_finalize": 0.0834,
+   "t_sort": 0.0816,
+   "t_coord_send": 0.0106,
+   "t_coord_recv": 0.2332,
+   "t_checkpoint": 0.0,
+   "t_resume": 0.0,
+   "t_merge_cpu": 2.7576,
+   "t_first_suspect": -1.0,
+   "t_takeover": -1.0
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "GPU",
+  "t": 0.941,
+  "detail": {
+   "t_total": 0.941,
+   "t_read": 0.3733,
+   "t_gpu": 0.5811,
+   "t_back": 0.2377,
+   "t_report": 0.0894,
+   "t_init": 0.1382
+  }
+ },
+ {
+  "data": "48M",
+  "engine": "Spark, first run with start-up",
+  "t": 40.034
+ },
+ {
+  "data": "48M",
+  "engine": "Spark, warm",
+  "t": 25.583
+ },
+ {
+  "data": "48M",
+  "engine": "Spark, warm",
+  "t": 23.2907
+ },
+ {
+  "data": "48M",
+  "engine": "Spark, warm",
+  "t": 23.3835
+ }
+]

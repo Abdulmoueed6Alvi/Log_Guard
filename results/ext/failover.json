@@ -1,0 +1,142 @@
+[
+ {
+  "config": "no standby",
+  "t": 1.4951,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 0
+ },
+ {
+  "config": "with standby",
+  "t": 1.5858,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 145294972
+ },
+ {
+  "config": "primary killed",
+  "t": 1.731415033340454,
+  "t_takeover": 0.1319,
+  "replicated": 28,
+  "repl_bytes": 0
+ },
+ {
+  "config": "primary frozen",
+  "t": 3.6432437896728516,
+  "t_takeover": 0.523,
+  "replicated": 28,
+  "repl_bytes": 0
+ },
+ {
+  "config": "no standby",
+  "t": 1.4783,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 0
+ },
+ {
+  "config": "with standby",
+  "t": 1.5897,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 145294972
+ },
+ {
+  "config": "primary killed",
+  "t": 1.7288799285888672,
+  "t_takeover": 0.1363,
+  "replicated": 31,
+  "repl_bytes": 0
+ },
+ {
+  "config": "primary frozen",
+  "t": 3.581848382949829,
+  "t_takeover": 0.4898,
+  "replicated": 30,
+  "repl_bytes": 0
+ },
+ {
+  "config": "no standby",
+  "t": 1.5038,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 0
+ },
+ {
+  "config": "with standby",
+  "t": 1.5641,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 145294972
+ },
+ {
+  "config": "primary killed",
+  "t": 1.704263687133789,
+  "t_takeover": 0.1426,
+  "replicated": 30,
+  "repl_bytes": 0
+ },
+ {
+  "config": "primary frozen",
+  "t": 3.6314640045166016,
+  "t_takeover": 0.5194,
+  "replicated": 28,
+  "repl_bytes": 0
+ },
+ {
+  "config": "no standby",
+  "t": 1.4542,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 0
+ },
+ {
+  "config": "with standby",
+  "t": 1.572,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 145294972
+ },
+ {
+  "config": "primary killed",
+  "t": 1.7000439167022705,
+  "t_takeover": 0.1553,
+  "replicated": 30,
+  "repl_bytes": 0
+ },
+ {
+  "config": "primary frozen",
+  "t": 3.6173527240753174,
+  "t_takeover": 0.5251,
+  "replicated": 29,
+  "repl_bytes": 0
+ },
+ {
+  "config": "no standby",
+  "t": 1.4863,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 0
+ },
+ {
+  "config": "with standby",
+  "t": 1.6231,
+  "t_takeover": -1.0,
+  "replicated": 0,
+  "repl_bytes": 145294972
+ },
+ {
+  "config": "primary killed",
+  "t": 1.7700448036193848,
+  "t_takeover": 0.1613,
+  "replicated": 28,
+  "repl_bytes": 0
+ },
+ {
+  "config": "primary frozen",
+  "t": 3.59348201751709,
+  "t_takeover": 0.4982,
+  "replicated": 30,
+  "repl_bytes": 0
+ }
+]

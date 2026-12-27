@@ -8,7 +8,7 @@ ifeq ($(OS),Windows_NT)
   EXE := .exe
 endif
 BIN := bin
-all: $(BIN)/lg_gen$(EXE) $(BIN)/lg_seq$(EXE) $(BIN)/lg_par$(EXE) $(BIN)/lg_fsbench$(EXE) $(BIN)/lg_coord$(EXE) $(BIN)/lg_worker$(EXE) $(BIN)/lg_prof$(EXE)
+all: $(BIN)/lg_gen$(EXE) $(BIN)/lg_seq$(EXE) $(BIN)/lg_par$(EXE) $(BIN)/lg_fsbench$(EXE) $(BIN)/lg_coord$(EXE) $(BIN)/lg_worker$(EXE) $(BIN)/lg_prof$(EXE) $(BIN)/lg_gensiem$(EXE) $(BIN)/lg_mr$(EXE) $(BIN)/lg_stream$(EXE)
 $(BIN):
 	mkdir -p $(BIN)
 $(BIN)/lg_gen$(EXE): src/gen.cpp src/common.hpp | $(BIN)
@@ -25,6 +25,12 @@ $(BIN)/lg_worker$(EXE): src/worker.cpp src/net.hpp src/engine.hpp src/common.hpp
 	$(CXX) $(CXXFLAGS) -fopenmp -pthread $< -o $@ $(LIBS)
 $(BIN)/lg_prof$(EXE): src/prof.cpp src/common.hpp | $(BIN)
 	$(CXX) $(CXXFLAGS) -fopenmp $< -o $@
+$(BIN)/lg_gensiem$(EXE): src/gen_siem.cpp src/siem.hpp src/common.hpp | $(BIN)
+	$(CXX) $(CXXFLAGS) -fopenmp $< -o $@
+$(BIN)/lg_mr$(EXE): src/mr.cpp src/siem.hpp src/net.hpp src/http.hpp src/common.hpp | $(BIN)
+	$(CXX) $(CXXFLAGS) -fopenmp -pthread $< -o $@ $(LIBS)
+$(BIN)/lg_stream$(EXE): src/stream.cpp src/siem.hpp src/net.hpp src/http.hpp src/common.hpp | $(BIN)
+	$(CXX) $(CXXFLAGS) -fopenmp -pthread $< -o $@ $(LIBS) $(COORDLIBS)
 clean:
 	rm -rf $(BIN)
 .PHONY: all clean

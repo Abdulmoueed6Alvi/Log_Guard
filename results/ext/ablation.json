@@ -1,0 +1,86 @@
+[
+ {
+  "sites": 3,
+  "rule": "BRUTE_SSH",
+  "with_shuffle": 720,
+  "without": 720,
+  "extra": 0
+ },
+ {
+  "sites": 3,
+  "rule": "SLOW_SSH",
+  "with_shuffle": 300,
+  "without": 300,
+  "extra": 0
+ },
+ {
+  "sites": 3,
+  "rule": "BOTNET",
+  "with_shuffle": 40,
+  "without": 40,
+  "extra": 0
+ },
+ {
+  "sites": 3,
+  "rule": "LOGIN_AFTER",
+  "with_shuffle": 114,
+  "without": 111,
+  "extra": 0
+ },
+ {
+  "sites": 8,
+  "rule": "BRUTE_SSH",
+  "with_shuffle": 720,
+  "without": 720,
+  "extra": 0
+ },
+ {
+  "sites": 8,
+  "rule": "SLOW_SSH",
+  "with_shuffle": 300,
+  "without": 138,
+  "extra": 0
+ },
+ {
+  "sites": 8,
+  "rule": "BOTNET",
+  "with_shuffle": 40,
+  "without": 40,
+  "extra": 0
+ },
+ {
+  "sites": 8,
+  "rule": "LOGIN_AFTER",
+  "with_shuffle": 114,
+  "without": 109,
+  "extra": 0
+ },
+ {
+  "sites": 16,
+  "rule": "BRUTE_SSH",
+  "with_shuffle": 720,
+  "without": 720,
+  "extra": 0
+ },
+ {
+  "sites": 16,
+  "rule": "SLOW_SSH",
+  "with_shuffle": 300,
+  "without": 0,
+  "extra": 0
+ },
+ {
+  "sites": 16,
+  "rule": "BOTNET",
+  "with_shuffle": 40,
+  "without": 35,
+  "extra": 0
+ },
+ {
+  "sites": 16,
+  "rule": "LOGIN_AFTER",
+  "with_shuffle": 114,
+  "without": 103,
+  "extra": 0
+ }
+]

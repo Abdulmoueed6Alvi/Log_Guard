@@ -1,0 +1,47 @@
+LOGGUARD: 3 ASLI PCs PAR CHALANE KA TAREEQA  (kul waqt andazan 40 minute)
+
+ZAROORI CHEEZEIN
+  - 3 Windows PCs, ek hi LAN par. Cable (switch) behtar hai, Wi-Fi sust hogi.
+  - Har PC par kam az kam 7 GB khali jagah aur 8 GB RAM.
+  - Kuch install nahi karna. Sab programs bin folder mein hain.
+
+QADAM 1  (har PC par)
+  Poora LAN_KIT folder copy karein, maslan D:\LAN_KIT.
+
+QADAM 2  (har PC par)
+  1_PREPARE.bat chalayein. Ye data banata hai aur aakhir mein PC ka IP address dikhata hai.
+  Teeno IP likh lein. Faisla karein kaun PC1, PC2 aur PC3 hai. PC1 sab se tez PC ho.
+
+QADAM 3  (har PC par, sirf ek dafa)
+  FIREWALL_ALLOW_run_as_admin.bat par right click > "Run as administrator".
+  Ye sirf isi network ke PCs ke liye ports 5555-6100 aur 8091 kholta hai.
+  Lab ke PC par pehle lab incharge se ijazat lein.
+
+QADAM 4  (har PC par)
+  2_JOIN.bat chalayein. PC ka number (1, 2 ya 3), PC1 ka IP aur PC2 ka IP likhein.
+  Ye window khuli rakhein. Is ko band karna matlab "ye PC band ho gaya".
+
+QADAM 5  (sirf PC1 par)
+  3_RUN_ALL_on_PC1.bat chalayein. Ye 6 tajurbe khud karta hai:
+    baseline, 1/2/3 PCs, PC3 ka crash, shuffle, real-time stream, coordinator ka crash.
+  Har line mein "correct=True" hona chahiye.
+  Stream ke dauran PC1 par http://localhost:8090/ kholein: live dashboard.
+
+QADAM 6
+  PC1 par LAN_RESULTS.zip banegi. Is mein lan_runs.csv hai.
+  Us file ko yahan rakhein: source\results\lan\lan_runs.csv
+  Phir report dobara banegi aur Section 9 ka table khud bhar jayega (Claude se keh dein:
+  "LAN ke results aa gaye hain, report update karo").
+
+QADAM 7  (har PC par, kaam khatam hone par)
+  2_JOIN window band karein, phir FIREWALL_REMOVE_run_as_admin.bat (Run as administrator).
+
+TEACHER KO DIKHANE KE LIYE
+  Jab job chal rahi ho to PC3 ki 2_JOIN window band karein. Kaam phir bhi sahi jawab ke sath mukammal hoga.
+
+AGAR MASLA AAYE
+  - PC connect nahi hota: "ping <PC1 ka IP>" chalayein; QADAM 3 dobara karein; teeno PC ek hi network par hon.
+  - "Data nahi mila": QADAM 2 us PC par reh gaya hai.
+  - correct=False: teeno PCs par ek hi version ka folder hona chahiye. logs folder ki files dekhein.
+
+Ye kit ek PC par teen programs ke sath azmai gayi hai. Teen alag PCs par abhi pehli dafa chalegi.

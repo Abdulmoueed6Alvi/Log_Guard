@@ -1,0 +1,102 @@
+{
+ "rules": [
+  {
+   "rule": "BRUTE_SSH",
+   "alerts": 720,
+   "false": 0,
+   "injected": null,
+   "found": null
+  },
+  {
+   "rule": "SLOW_SSH",
+   "alerts": 300,
+   "false": 0,
+   "injected": 300,
+   "found": 300
+  },
+  {
+   "rule": "BOTNET",
+   "alerts": 40,
+   "false": 0,
+   "injected": 40,
+   "found": 40
+  },
+  {
+   "rule": "WEB_LOGIN",
+   "alerts": 40,
+   "false": 0,
+   "injected": 40,
+   "found": 40
+  },
+  {
+   "rule": "WEB_SCAN",
+   "alerts": 40,
+   "false": 0,
+   "injected": 40,
+   "found": 40
+  },
+  {
+   "rule": "WEB_INJECT",
+   "alerts": 60,
+   "false": 0,
+   "injected": 60,
+   "found": 60
+  },
+  {
+   "rule": "LOGIN_AFTER",
+   "alerts": 114,
+   "false": 0,
+   "injected": null,
+   "found": null
+  },
+  {
+   "rule": "MULTI_VECTOR",
+   "alerts": 35,
+   "false": 0,
+   "injected": null,
+   "found": null
+  }
+ ],
+ "botnet_hours_after_start": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ]
+}

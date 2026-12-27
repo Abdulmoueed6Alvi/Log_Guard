@@ -1,0 +1,1 @@
+engines.json and stream.json in this folder were measured on 27 Dec 2026 while other work (plotting, browser) ran on the same PC. The whole set was measured again on an idle PC; the reports use only the second set in results/ext.

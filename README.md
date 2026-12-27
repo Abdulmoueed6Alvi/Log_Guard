@@ -87,6 +87,44 @@ Each program prints one JSON line with its timings. The report is a plain text f
     python scripts\bench_part3.py        # distributed experiments        -> results\part3
     python scripts\figures_part2.py / figures_part3.py    # plots
 
+## Extended edition
+
+| Program | Purpose | Files |
+|---|---|---|
+| `lg_gensiem` | writes SSH and web logs with known attacks | `src/gen_siem.cpp` |
+| `lg_mr` | eight rules on SSH and web logs; `local`, or `coord` + `node` with a shuffle between nodes | `src/mr.cpp`, `src/siem.hpp` |
+| `lg_stream` | real-time detection: `agent` + `detector` | `src/stream.cpp` |
+| `lg_coord --ha` / `--standby-of` | standby coordinator with automatic takeover | `src/coordinator.cpp` |
+| dashboard | `--http 8090` on `lg_coord`, `lg_mr coord` or `lg_stream agent`, then open http://localhost:8090/ | `src/http.hpp`, `web/dashboard.html` |
+| `lg_gpu` | the failed-login job on an NVIDIA GPU | `src/gpu.cpp`, `src/gpu_kernel.cu` |
+| `spark_logguard.py` | the same job on Apache Spark | `spark/` |
+
+Input files (about 2.7 GB for the second pair):
+
+    bin\lg_gensiem --ssh-lines 1000000 --web-lines 1000000 --out-ssh ..\data\siem1M_ssh.log --out-web ..\data\siem1M_web.log --truth ..\data\siem1M_truth.tsv
+    bin\lg_gensiem --ssh-lines 12000000 --web-lines 12000000 --out-ssh ..\data\siem12M_ssh.log --out-web ..\data\siem12M_web.log --truth ..\data\siem12M_truth.tsv
+
+Examples:
+
+    bin\lg_mr local --data a.log,b.log --out report.txt --threads 8
+    python scripts\mr_cluster.py      # helper used by tests: coordinator + N nodes on one PC
+    python scripts\dash_demo.py ..\data\auth_48M.log batch     # dashboard demo, one node is killed; also: mr, stream
+    bin\lg_stream detector --port 5801
+    bin\lg_stream agent --detectors 127.0.0.1:5801 --data /var/log/auth.log --follow --http 8090 --out alerts.txt
+
+Real log: download `SSH.tar.gz` of Loghub (doi 10.5281/zenodo.8196385) and extract it to `..\tools\ssh_dataset\x\SSH.log`.
+Old syslog dates have no year: add `--syslog-year 2017 --syslog-first-month 12`. The data set is not included here;
+its licence asks users to cite the Loghub paper.
+
+GPU: needs an NVIDIA driver and the NVRTC library (`pip install nvidia-cuda-nvrtc`); set `LG_NVRTC` to the DLL.
+Spark: needs Java 17 (`JAVA_HOME`) and `pip install pyspark`.
+
+    python tests\run_tests_ext.py [rules mapreduce stream failover dashboard gpu real spark]     # 41 tests
+    python scripts\bench_ext.py engines mapreduce ablation stream failover quality real          # -> results\ext
+
+Three physical PCs: see `lan_kit\START_HERE.txt`. Linux: `make` also builds the new CPU programs, but only the
+Windows build has been tested.
+
 ## Design in one paragraph
 
 The input is cut into 64 MB byte-range tasks, and each task is cut into 4 MB blocks. A line belongs to the
@@ -104,4 +142,5 @@ log and only the missing tasks are computed again.
 ## Acknowledgements
 
 C++17, OpenMP (GCC libgomp), Winsock2/POSIX sockets, Python (matplotlib, pandas), and a synthetic dataset.
-Claude (Anthropic), an AI assistant, helped draft code and text. All members reviewed and tested the work.
+Claude (Anthropic), an AI assistant, wrote large parts of the extended edition and helped draft the first one. Extra software: NVIDIA CUDA/NVRTC,
+Apache Spark, and the Loghub OpenSSH log.
