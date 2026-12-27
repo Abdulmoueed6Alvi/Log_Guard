@@ -37,7 +37,10 @@ def alerts(files, year=2026, first_month=1):
             s = None if m else SYS.match(line)
             if m or s:
                 if m:
-                    t = minute(*map(int, m.groups()))
+                    try:
+                        t = minute(*map(int, m.groups()))
+                    except ValueError:   # impossible date: malformed line
+                        continue
                 else:
                     mo = MON[s[1]]; t = minute(year + (mo < first_month), mo, int(s[2]), int(s[3]), int(s[4]))
                 h0 = t // 60 if h0 is None else min(h0, t // 60)
