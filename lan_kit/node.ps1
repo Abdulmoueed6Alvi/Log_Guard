@@ -18,6 +18,24 @@ $jobs = @(
   @{ n = "mr";       exe = "lg_mr";     a = "node --coord ${Boss}:5600 --data `"$siem`" --threads $Threads --name PC$Number --allow-test-crash" },
   @{ n = "detector"; exe = "lg_stream"; a = "detector --port $(5800 + $Number) --threads 4 --serve" })
 if ($Number -eq 2) { $jobs += @{ n = "standby"; exe = "lg_coord"; a = "--data `"$auth`" --port 5566 --expect 3 --standby-of ${Boss}:5565 --out `"$here\logs\standby_report.txt`" --http 8091 --http-bind 0.0.0.0 --http-linger 6" } }
+# Windows ends every program in this job object as soon as this window is gone, however it was closed.
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class NodeJob {
+  [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr a, IntPtr n);
+  [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr j, int c, IntPtr i, int l);
+  [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  public static bool Start() {
+    int n = IntPtr.Size == 8 ? 144 : 112; IntPtr m = Marshal.AllocHGlobal(n);
+    for (int i = 0; i < n; i++) Marshal.WriteByte(m, i, 0);
+    Marshal.WriteInt32(m, 16, 0x2000);
+    IntPtr j = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
+    return SetInformationJobObject(j, 9, m, n) && AssignProcessToJobObject(j, GetCurrentProcess());
+  }
+}
+"@
+if (-not [NodeJob]::Start()) { Write-Host "Dhyan dein: is window ko X se nahi, Ctrl+C se band karein." -ForegroundColor Yellow }
 $run = @{}
 Write-Host "PC$Number tayyar hai ($Threads threads). Is window ko khula rakhein." -ForegroundColor Green
 try {

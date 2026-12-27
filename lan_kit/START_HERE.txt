@@ -2,6 +2,8 @@ LOGGUARD: 3 ASLI PCs PAR CHALANE KA TAREEQA  (kul waqt andazan 40 minute)
 
 ZAROORI CHEEZEIN
   - 3 Windows PCs, ek hi LAN par. Cable (switch) behtar hai, Wi-Fi sust hogi.
+  - University ka Wi-Fi (maslan eduroam) aksar PCs ko aapas mein baat nahi karne deta. Apna router ya hotspot lein.
+  - Jo laptop khud hotspot de raha ho, us ka IP aam taur par 192.168.137.1 hota hai (ipconfig se dekh lein).
   - Har PC par kam az kam 7 GB khali jagah aur 8 GB RAM.
   - Kuch install nahi karna. Sab programs bin folder mein hain.
 
@@ -36,11 +38,15 @@ QADAM 6
 QADAM 7  (har PC par, kaam khatam hone par)
   2_JOIN window band karein, phir FIREWALL_REMOVE_run_as_admin.bat (Run as administrator).
 
-TEACHER KO DIKHANE KE LIYE
+TEACHER KO DIKHANE KE LIYE  (teeno PCs par 2_JOIN khula ho)
+  PC1 par LAN_KIT folder mein cmd khol kar ye aik line chalayein, IP1 IP2 IP3 ki jagah asli IP likhein:
+    bin\lg_stream.exe agent --detectors IP1:5801,IP2:5802,IP3:5803 --data data\siem_ssh.log,data\siem_web.log --rate 200000 --out s.txt --http 8090 --http-linger 600
+  Phir PC1 par http://localhost:8090/ kholein. Stream 2 minute chalti hai.
   Jab job chal rahi ho to PC3 ki 2_JOIN window band karein. Kaam phir bhi sahi jawab ke sath mukammal hoga.
 
 AGAR MASLA AAYE
-  - PC connect nahi hota: "ping <PC1 ka IP>" chalayein; QADAM 3 dobara karein; teeno PC ek hi network par hon.
+  - PC connect nahi hota: PC1 par PowerShell mein "Test-NetConnection <PC2 ka IP> -Port 5802"
+    chalayein (PC3 ke liye 5803). TcpTestSucceeded True hona chahiye. False ho to QADAM 3 dobara karein; teeno PC ek hi network par hon.
   - "Data nahi mila": QADAM 2 us PC par reh gaya hai.
   - correct=False: teeno PCs par ek hi version ka folder hona chahiye. logs folder ki files dekhein.
 
