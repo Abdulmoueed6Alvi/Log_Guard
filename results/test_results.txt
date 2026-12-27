@@ -5,7 +5,7 @@ PASS  known-answer: lg_par 2 threads, 7-byte blocks == lg_seq
 PASS  known-answer: lg_par 4 threads, 7-byte blocks == lg_seq 
 PASS  known-answer: lg_par 8 threads, 7-byte blocks == lg_seq 
 PASS  known-answer: Python oracle == lg_seq 
-PASS  oracle: Python reference == lg_seq on 1M lines (7 s)
+PASS  oracle: Python reference == lg_seq on 1M lines (14 s)
 PASS  lg_par 12M static   1 threads == lg_seq 
 PASS  lg_par 12M static   2 threads == lg_seq 
 PASS  lg_par 12M static   3 threads == lg_seq 
@@ -52,7 +52,7 @@ PASS  fault: w2 crashes on its 4th task == lg_seq
 PASS  fault: w3 freezes, suspected and its tasks re-executed == lg_seq reissued=2
 PASS  fault: w3 freezes, suspicion off (heartbeat timeout) == lg_seq 
 PASS  fault: two of three workers crash == lg_seq 
-PASS  fault: straggler + speculative execution == lg_seq spec=1 dup=1
+PASS  fault: straggler + speculative execution == lg_seq spec=2 dup=1
 PASS  fault: killed worker restarts and rejoins == lg_seq 
 PASS  fault: coordinator crash + --resume from WAL == lg_seq 
 PASS  fault: coordinator crash, torn WAL tail + --resume == lg_seq 

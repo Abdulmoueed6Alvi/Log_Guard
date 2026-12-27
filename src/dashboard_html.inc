@@ -8,7 +8,8 @@ R"LGD(<!DOCTYPE html>
 <title>LogGuard live</title>
 <style>
 :root{color-scheme:light;--page:#f6f6f5;--surface:#fff;--ink:#191919;--ink2:#666;--line:#e4e4e2;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647;--good:#0aac23;--warn:#fbb315;--serious:#f18a59;--crit:#dc3c3d;--idle:#e4e4e2}
-@media (prefers-color-scheme:dark){:root:not(.light){color-scheme:dark;--page:#111;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2e2e2e;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--idle:#333}}
+:root.dark{color-scheme:dark;--page:#111;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2e2e2e;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--idle:#333}
+.embed header{display:none}.embed main{max-width:none;padding:0}.embed body{background:none}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;padding:16px 24px;background:var(--surface);border-bottom:1px solid var(--line)}
@@ -59,7 +60,7 @@ const $=i=>document.getElementById(i),col=i=>`var(--s${i%8+1})`;
 const fmt=n=>n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e4?(n/1e3).toFixed(1)+'K':Math.round(n).toLocaleString('en-GB');
 const el=(t,txt,c)=>{const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;if(c)e.className=c;return e};
 const dot=(c,txt)=>{const s=el('span',undefined,'st'),i=el('i');i.style.background=c;s.append(i,txt);return s};
-if(location.search.includes('light'))document.documentElement.classList.add('light');
+const Q=location.search;document.documentElement.className=(Q.includes('light')||(!Q.includes('dark')&&!matchMedia('(prefers-color-scheme:dark)').matches)?'light':'dark')+(Q.includes('embed')?' embed':'');
 let raw=[],hist=[],last=null,job='',shown='';
 const STATE={alive:['var(--good)','Alive'],suspected:['var(--warn)','\u25b2 Suspected'],dead:['var(--crit)','\u2715 Lost'],finished:['var(--good)','\u2713 Finished']};
 const SEV={CRITICAL:['var(--crit)','CRITICAL'],HIGH:['var(--serious)','HIGH'],MEDIUM:['var(--warn)','MEDIUM']};
@@ -83,10 +84,10 @@ function chart(){
 }
 function show(d){
   if(!d.title)return;
-  if(d.job!==job||(last&&d.elapsed<last.elapsed-0.5)){hist=[];raw=[];last=null;job=d.job}
+  i)LGD",
+R"LGD(f(d.job!==job||(last&&d.elapsed<last.elapsed-0.5)){hist=[];raw=[];last=null;job=d.job}
   const pct=d.total?d.done/d.total*100:0;
-  $('job').textContent=d.title+(d.role?`,)LGD",
-R"LGD( ${d.role}, epoch ${d.epoch}`:'');
+  $('job').textContent=d.title+(d.role?`, ${d.role}, epoch ${d.epoch}`:'');
   $('k1').textContent=d.phase;$('k2').textContent=d.elapsed.toFixed(1)+' s';$('k3').textContent=fmt(d.lines);
   if(d.phase!=='done'&&(!last||d.elapsed>last.elapsed)){raw.push({t:d.elapsed,n:d.lines});const f=raw.find(x=>x.t>=d.elapsed-2);if(d.elapsed-f.t>.2)hist.push({t:d.elapsed,v:Math.max(0,(d.lines-f.n)/(d.elapsed-f.t)/1e6)});if(hist.length>600)hist.shift();if(raw.length>700)raw.shift()}
   last={elapsed:d.elapsed,lines:d.lines};

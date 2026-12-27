@@ -79,6 +79,7 @@ struct WorkerC {
     std::vector<int> inflight;
     u64 tasks_done = 0, bytes_in = 0, bytes_out = 0, lines = 0;
     double compute = 0, send = 0, wait = 0, task_compute = 0;
+    MsgHdr rh{}; std::string rx; size_t rgot = 0;  // message that is still arriving
 };
 struct FailEvent { double t; int worker; std::string name, reason; int requeued; double t_recovered = -1; std::vector<int> tasks; double t_suspect = -1; };
 
@@ -422,7 +423,7 @@ int main(int argc, char** argv) {
     double t_start = 0;
     m.start();
 
-    const std::string allow = a.get("--allow", ""), crash_worker = a.get("--crash-worker", "");
+    std::string allow = a.get("--allow", ""); const std::string crash_worker = a.get("--crash-worker", "");
     const size_t crash_after = (size_t)a.num("--crash-after-results", 10);
     const long long die_after = a.num("--die-after-results", -1);
     bool crash_sent = false;
@@ -505,6 +506,7 @@ int main(int argc, char** argv) {
             PReader r(pl);
             if (ty == M_REPL_META) {
                 u64 sz = r.get<u64>(), tb = r.get<u64>(); u32 nt = r.get<u32>(); job = r.get<u64>(); epoch = r.get<u32>(); known_workers = (int)r.get<u32>();
+                if (allow.empty() && r.p < pl.size()) allow = r.str();  // the standby keeps to the primary's list of nodes
                 if (sz != size || tb != task_bytes || nt != tasks.size()) { CLOG("standby: my --data or --task-mb differs from the primary's"); bad = true; break; }
                 meta = true;
             } else if (ty == M_HEARTBEAT) { u32 n = r.get<u32>(); if (n) known_workers = (int)n; }
@@ -632,7 +634,7 @@ int main(int argc, char** argv) {
                     std::unique_ptr<Replicator> rp(new Replicator);
                     rp->s = cs; rp->port = (int)pr.get<u32>(); rp->ip = peer_ip(cs); rp->workers = alive_count();
                     Writer meta;
-                    meta.put(size).put(task_bytes).put((u32)tasks.size()).put(job).put(epoch).put((u32)expect);
+                    meta.put(size).put(task_bytes).put((u32)tasks.size()).put(job).put(epoch).put((u32)expect).str(allow);
                     rp->start(m, meta.s);
                     CLOG("standby coordinator joined from %s:%d", rp->ip.c_str(), rp->port);
                     dash.event(rel(), "good", "Standby coordinator joined");
@@ -665,7 +667,10 @@ int main(int argc, char** argv) {
                 if (!w.alive || !FD_ISSET(w.s, &rd)) continue;
                 u32 type; std::string pl;
                 double r0 = now_s();
-                if (!recv_msg(w.s, type, pl)) { mark_dead(w, "connection lost"); continue; }
+                const int got = recv_part(w.s, w.rh, w.rx, w.rgot);  // never waits: a slow link must not stop the others
+                if (got < 0) { mark_dead(w, "connection lost"); continue; }
+                if (got == 0) { w.last_seen = now_s(); t_recv += w.last_seen - r0; continue; }
+                type = w.rh.type; pl.swap(w.rx); w.rx.clear(); w.rgot = 0;
                 if (ingress_mbps > 0) {  // the bytes occupy the link for len/bandwidth seconds
                     double start = std::max(r0, link_free_at);
                     link_free_at = start + (double)(pl.size() + sizeof(MsgHdr)) / (ingress_mbps * 1e6);

@@ -1,5 +1,5 @@
 # Runs on PC1 after 2_JOIN.bat is open on all PCs. Makes every LAN measurement of the report.
-param([int]$Reps = 5, [string]$Second = "", [int]$StreamSec = 20)
+param([int]$Reps = 5, [string]$Second = "", [int]$StreamSec = 20, [switch]$WiFi)   # -WiFi: the full-speed stream stops after 3M lines
 $here = $PSScriptRoot; $bin = "$here\bin"; $res = "$here\results_lan"; $auth = "$here\data\auth.log"; $siem = "$here\data\siem_ssh.log,$here\data\siem_web.log"
 New-Item -ItemType Directory -Force $res | Out-Null
 if (-not $Second) { $Second = @(Get-Content "$here\my_pc.txt")[2] }
@@ -39,8 +39,8 @@ for ($r = 1; $r -le 3; $r++) { $j = Invoke-Prog "lg_mr" @("coord", "--data", $si
 Write-Host "5/6 Real-time stream (dashboard: http://localhost:8090/)" -ForegroundColor Cyan
 $det = (1..3 | ForEach-Object { "$($ips["PC$_"]):$(5800 + $_)" }) -join ","
 $keys = { param($f) ((Get-Content $f | Where-Object { $_ -match "^[A-Z_]+\|[^|]+\|\d" } | ForEach-Object { ($_ -split "\|")[0..2] -join "|" } | Sort-Object) -join "`n") }
-$j = Invoke-Prog "lg_stream" @("agent", "--detectors", $det, "--data", $siem, "--rate", 0, "--out", "$res\s.txt"); Add-Row "stream-max" 3 1 $j ((& $keys "$res\s.txt") -eq (& $keys "$res\mref.txt"))
-$j = Invoke-Prog "lg_stream" @("agent", "--detectors", $det, "--data", $siem, "--rate", 200000, "--max-lines", (200000 * $StreamSec), "--out", "$res\s.txt", "--http", 8090); Add-Row "stream-200k" 3 1 $j "n/a"
+$j = Invoke-Prog "lg_stream" (@("agent", "--detectors", $det, "--data", $siem, "--rate", 0, "--ack-timeout", 5, "--out", "$res\s.txt") + $(if ($WiFi) { "--max-lines", 3000000 })); Add-Row "stream-max" 3 1 $j $(if ($WiFi) { "n/a" } else { (& $keys "$res\s.txt") -eq (& $keys "$res\mref.txt") })
+$j = Invoke-Prog "lg_stream" @("agent", "--detectors", $det, "--data", $siem, "--rate", 200000, "--ack-timeout", 5, "--max-lines", (200000 * $StreamSec), "--out", "$res\s.txt", "--http", 8090); Add-Row "stream-200k" 3 1 $j "n/a"
 
 Write-Host "6/6 Coordinator (PC1) crash, PC2 control leta hai" -ForegroundColor Cyan
 $rh = (Invoke-Prog "lg_coord" @("--data", $auth, "--expect", 3, "--port", 5555, "--out", "$res\x.txt")).report_hash

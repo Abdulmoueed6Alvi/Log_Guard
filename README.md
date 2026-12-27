@@ -96,6 +96,7 @@ Each program prints one JSON line with its timings. The report is a plain text f
 | `lg_stream` | real-time detection: `agent` + `detector` | `src/stream.cpp` |
 | `lg_coord --ha` / `--standby-of` | standby coordinator with automatic takeover | `src/coordinator.cpp` |
 | dashboard | `--http 8090` on `lg_coord`, `lg_mr coord` or `lg_stream agent`, then open http://localhost:8090/ | `src/http.hpp`, `web/dashboard.html` |
+| `lg_ui` | control panel: data, nodes, jobs, live view, results and logs in one page, http://localhost:8070 | `src/ui.cpp`, `web/panel.html` |
 | `lg_gpu` | the failed-login job on an NVIDIA GPU | `src/gpu.cpp`, `src/gpu_kernel.cu` |
 | `spark_logguard.py` | the same job on Apache Spark | `spark/` |
 
@@ -119,10 +120,14 @@ its licence asks users to cite the Loghub paper.
 GPU: needs an NVIDIA driver and the NVRTC library (`pip install nvidia-cuda-nvrtc`); set `LG_NVRTC` to the DLL.
 Spark: needs Java 17 (`JAVA_HOME`) and `pip install pyspark`.
 
-    python tests\run_tests_ext.py [rules mapreduce stream failover dashboard gpu real spark]     # 42 tests
+    python tests\run_tests_ext.py [rules mapreduce stream failover slownet dashboard panel gpu real spark]     # 57 tests
     python scripts\bench_ext.py engines mapreduce ablation stream failover quality real          # -> results\ext
 
-Three physical PCs: see `lan_kit\START_HERE.txt`. Linux: `make` also builds the new CPU programs, but only the
+Control panel: `lan_kit\LogGuard.bat` in a kit folder, or `bin\lg_ui` here (it then uses `.\data` and writes to `.\panel`).
+It listens on 127.0.0.1 only and refuses commands that do not come from its own page. "Several PCs" mode opens the node
+ports to the network, so use it only in a network you trust. The `panel` tests need ports 5555-5803 and 8090-8091 free.
+
+Several physical PCs: see `lan_kit\START_HERE.txt`. Linux: `make` also builds the new CPU programs, but only the
 Windows build has been tested.
 
 ## Design in one paragraph

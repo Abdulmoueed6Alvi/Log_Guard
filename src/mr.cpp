@@ -232,7 +232,7 @@ static int run_node(const Args& a) {
         if (::bind(q, (sockaddr*)&sa, sizeof sa) != 0 || ::listen(q, 64) != 0) { LG_CLOSESOCK(q); continue; }
         ds = q;
 #else
-        ds = tcp_listen("0.0.0.0", p);
+        ds = tcp_listen(a.get("--data-bind", "0.0.0.0"), p);
 #endif
         dport = p;
     }

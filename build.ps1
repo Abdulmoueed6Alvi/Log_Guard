@@ -24,6 +24,7 @@ $targets = @(
   @{ out = "lg_gensiem"; src = "gen_siem.cpp";  flags = @("-fopenmp") },
   @{ out = "lg_mr";    src = "mr.cpp";          flags = @("-fopenmp", "-lws2_32") },
   @{ out = "lg_stream"; src = "stream.cpp";     flags = @("-fopenmp", "-lws2_32", "-lwinmm") },
+  @{ out = "lg_ui";    src = "ui.cpp";          flags = @("-lws2_32", "-liphlpapi", "-lshell32") },
   @{ out = "lg_gpu";   src = "gpu.cpp";         flags = @("-fopenmp", "-DLG_PARALLEL_SORT") }
 )
 if (Get-Command python -ErrorAction SilentlyContinue) { python "$root\scripts\embed_dashboard.py" | Out-Null }

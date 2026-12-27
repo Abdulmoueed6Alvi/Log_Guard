@@ -86,6 +86,26 @@ inline bool recv_msg(sock_t s, u32& type, std::string& payload) {
     payload.resize((size_t)h.len);
     return h.len == 0 || recv_all(s, &payload[0], (size_t)h.len);
 }
+// Reads what has already arrived on a readable socket.  1: message complete, 0: more to come, -1: connection lost.
+inline int recv_part(sock_t s, MsgHdr& h, std::string& pl, size_t& got) {
+    for (int turn = 0; turn < 16; turn++) {
+        const bool head = got < sizeof h;
+        char* p = head ? (char*)&h + got : &pl[got - sizeof h];
+        const size_t want = head ? sizeof h - got : pl.size() - (got - sizeof h);
+        const int r = (int)::recv(s, p, (int)std::min<size_t>(want, 1 << 20), 0);
+        if (r <= 0) return -1;
+        got += (size_t)r;
+        if (got == sizeof h) {
+            if (h.magic != NET_MAGIC || h.len > (u64)(4ull << 30)) return -1;
+            pl.resize((size_t)h.len);
+        }
+        if (got >= sizeof h && got == sizeof h + pl.size()) return 1;
+        fd_set f; FD_ZERO(&f); FD_SET(s, &f);
+        timeval none{0, 0};
+        if (select((int)s + 1, &f, nullptr, nullptr, &none) <= 0) return 0;
+    }
+    return 0;
+}
 inline void set_nodelay(sock_t s) {
     int one = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one);

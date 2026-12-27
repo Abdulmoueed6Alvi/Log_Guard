@@ -11,3 +11,4 @@ gmon.out
 *.tmp
 ck.bin
 *.cubin
+panel/

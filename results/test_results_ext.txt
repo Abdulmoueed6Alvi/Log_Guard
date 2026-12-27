@@ -14,17 +14,25 @@ PASS 3 nodes, 48 reducers, 64 MB tasks
 PASS 3 nodes, 1 reducers, 256 MB tasks
 PASS 3 nodes, 200 reducers, 16 MB tasks
 PASS node crash in the map phase  [4 finished maps redone]
-PASS node crash in the reduce phase  [13 finished maps redone]
+PASS node crash in the reduce phase  [14 finished maps redone]
 PASS frozen node
 PASS two of three nodes lost
 -- stream
 PASS stream == batch, 1 detector(s)
 PASS stream == batch, 2 detector(s)
 PASS stream == batch, 3 detector(s)
-PASS detector crash  [14836 events replayed]
+PASS detector crash  [15830 events replayed]
 PASS frozen detector
 PASS two of three detectors lost
 PASS --follow on a growing file
+-- failover
+PASS no fault: primary writes, standby stands down
+PASS primary killed: standby finishes the job  [takeover 0.1419 s]
+PASS primary and one worker killed
+PASS primary frozen, wakes up later: only one report
+-- slownet
+PASS worker behind a slow link (2 MB/s): same report, not declared dead  [11.7746 s]
+PASS link stalls in the middle of a result: job still finishes  [9.9872 s]
 -- dashboard
 PASS status is valid JSON and complete
 PASS hostile worker name arrives as plain text
@@ -35,11 +43,20 @@ PASS shuffle job with a lost node: page totals equal the report  [24000000 lines
 PASS Loghub SSH log: reference agrees  [133 alerts]
 PASS Loghub: 3 nodes == sequential
 PASS Loghub: stream == batch
--- failover
-PASS no fault: primary writes, standby stands down
-PASS primary killed: standby finishes the job  [takeover 0.1612 s]
-PASS primary and one worker killed
-PASS primary frozen, wakes up later: only one report
+-- panel
+PASS page is served
+PASS command without the page's header, or for another host name, is refused
+PASS log names cannot leave the log folder
+PASS data is prepared from the page
+PASS impossible jobs are refused
+PASS job from the page: batch, 3 nodes  [0.4679 s, 0 lost ]
+PASS job from the page: batch, slowed down, node crash  [9.8585 s, 1 lost node lost during the job; slowed down for viewing]
+PASS job from the page: batch after that crash  [0.4787 s, 0 lost ]
+PASS job from the page: shuffle, node crash  [0.588368 s, 1 lost node lost during the job]
+PASS job from the page: stream, node crash  [12.0004 s, 1 lost median delay 2.7 ms; node lost]
+PASS failover on 2 nodes: right report, third node stays out  [primary killed; standby took over in 0.03 s]
+PASS stop ends a running job  [stopped]
+PASS closing the panel ends every node program  [13 programs]
 -- gpu
 PASS GPU == CPU, edge_ssh.log, 256 MB chunks
 PASS GPU == CPU, auth_1M.log, 256 MB chunks
@@ -48,4 +65,4 @@ PASS GPU == CPU, auth_12M.log, 100 MB chunks
 PASS GPU == CPU, auth_48M.log, 256 MB chunks
 -- spark
 PASS Spark == lg_seq on 1M lines
-42/42 passed
+57/57 passed

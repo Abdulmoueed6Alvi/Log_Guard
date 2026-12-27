@@ -1,8 +1,27 @@
-LOGGUARD: 3 ASLI PCs PAR CHALANE KA TAREEQA  (kul waqt andazan 40 minute)
+LOGGUARD: LAPTOPS PAR CHALANE KA TAREEQA
+
+SAB SE AASAN: CONTROL PANEL  (LogGuard.bat)
+  1. Poora LAN_KIT folder har laptop par copy karein, maslan D:\LAN_KIT. Kuch install nahi karna.
+  2. Har laptop par LogGuard.bat par double click. Browser mein http://localhost:8070 khulega.
+     Kaali window khuli rakhein: us ko band karna matlab "ye laptop band ho gaya".
+  3. "Data" page: "Create data" dabayein. Ye har laptop par sirf ek dafa hota hai.
+  4. "Nodes" page: "Several PCs" chunein. "This PC is" mein PC1, PC2 ya PC3 chunein (sab se tez laptop PC1 ho).
+     Teeno IP har laptop par bilkul ek jaise likhein, phir "Save". Is laptop ka IP isi page par likha hota hai.
+  5. "Nodes" page: "Open for LogGuard" dabayein aur Windows ke sawal par Yes karein. Phir "Switch on".
+     Lab ke PC par pehle lab incharge se ijazat lein.
+  6. PC1 par "Run a job" page: job aur nodes chunein, phir "Start". Nateeja "Results" page par rehta hai.
+  Sirf ek laptop ho to step 4 mein "This PC only" rakhein. Teen nodes isi laptop par chalenge.
+  Kaam khatam: "Nodes" page par "Close again", phir "Shut down".
+
+  Stream Wi-Fi par sust hoti hai. "Delay" barhta jaye to "Input rate" kam karein (maslan 50,000).
+
+==============================================================================================
+PURANA TAREEQA (panel ke baghair) AUR REPORT KI MEASUREMENTS  (andazan 40 minute, 3 PCs)
+Ek laptop par panel aur 2_JOIN.bat dono ek sath na chalayein.
 
 ZAROORI CHEEZEIN
   - 3 Windows PCs, ek hi LAN par. Cable (switch) behtar hai, Wi-Fi sust hogi.
-  - University ka Wi-Fi (maslan eduroam) aksar PCs ko aapas mein baat nahi karne deta. Apna router ya hotspot lein.
+  - University ka Wi-Fi kabhi PCs ko aapas mein baat nahi karne deta. eduroam par ye kit chal chuki hai. Masla ho to apna router ya hotspot lein.
   - Jo laptop khud hotspot de raha ho, us ka IP aam taur par 192.168.137.1 hota hai (ipconfig se dekh lein).
   - Har PC par kam az kam 7 GB khali jagah aur 8 GB RAM.
   - Kuch install nahi karna. Sab programs bin folder mein hain.
@@ -26,6 +45,7 @@ QADAM 4  (har PC par)
 QADAM 5  (sirf PC1 par)
   3_RUN_ALL_on_PC1.bat chalayein. Ye 6 tajurbe khud karta hai:
     baseline, 1/2/3 PCs, PC3 ka crash, shuffle, real-time stream, coordinator ka crash.
+  Wi-Fi par is ki jagah PowerShell mein ye chalayein:  .\run_all.ps1 -WiFi   (stream chhoti rehti hai)
   Har line mein "correct=True" hona chahiye.
   Stream ke dauran PC1 par http://localhost:8090/ kholein: live dashboard.
 
@@ -50,4 +70,4 @@ AGAR MASLA AAYE
   - "Data nahi mila": QADAM 2 us PC par reh gaya hai.
   - correct=False: teeno PCs par ek hi version ka folder hona chahiye. logs folder ki files dekhein.
 
-Ye kit ek PC par teen programs ke sath azmai gayi hai. Teen alag PCs par abhi pehli dafa chalegi.
+Ye kit 27 December 2026 ko teen alag laptops par (eduroam Wi-Fi) chalayi gayi.
