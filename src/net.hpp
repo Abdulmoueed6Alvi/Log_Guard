@@ -29,7 +29,16 @@ typedef int sock_t;
 
 namespace lg {
 
-enum MsgType : u32 { M_HELLO = 1, M_TASK = 2, M_RESULT = 3, M_HEARTBEAT = 4, M_SHUTDOWN = 5 };
+enum MsgType : u32 { M_HELLO = 1, M_TASK = 2, M_RESULT = 3, M_HEARTBEAT = 4, M_SHUTDOWN = 5,
+    // high availability (standby coordinator)
+    M_WELCOME = 6,      // coordinator -> worker: job id, epoch
+    M_NOTLEADER = 7,    // standby -> worker: try another coordinator
+    M_REPL_HELLO = 8,   // standby -> primary: my port
+    M_REPL_META = 9,    // primary -> standby: job description
+    M_REPL_RESULT = 10, // primary -> standby: one accepted task result
+    M_REPL_DONE = 11,   // primary -> standby: report written, stand down
+    M_PROBE = 12,       // old primary -> standby: which epoch are you in?
+    M_STALE = 13 };     // worker -> old primary: a newer coordinator exists
 constexpr u32 NET_MAGIC = 0x4C474E31;  // "LGN1"
 struct MsgHdr { u32 magic; u32 type; u64 len; };
 
@@ -88,6 +97,23 @@ inline void set_recv_timeout(sock_t s, int ms) {
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
 #endif
 }
+// A frozen peer stops reading, so a large send() would block for ever.
+inline void set_send_timeout(sock_t s, int ms) {
+#ifdef _WIN32
+    DWORD t = (DWORD)ms;
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&t, sizeof t);
+#else
+    timeval tv{ms / 1000, (ms % 1000) * 1000};
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+#endif
+}
+inline void sock_abort(sock_t s) {  // wake up threads blocked on this socket
+#ifdef _WIN32
+    ::shutdown(s, SD_BOTH);
+#else
+    ::shutdown(s, SHUT_RDWR);
+#endif
+}
 inline sock_t tcp_listen(const std::string& host, int port) {
     net_init();
     sock_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -100,6 +126,27 @@ inline sock_t tcp_listen(const std::string& host, int port) {
     inet_pton(AF_INET, host.c_str(), &a.sin_addr);
     if (::bind(s, (sockaddr*)&a, sizeof a) != 0 || ::listen(s, 64) != 0) { LG_CLOSESOCK(s); return LG_BADSOCK; }
     return s;
+}
+// "a:5555,b:5556" -> {(a,5555),(b,5556)}
+inline std::vector<std::pair<std::string, int>> parse_addrs(const std::string& s) {
+    std::vector<std::pair<std::string, int>> v;
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t j = s.find(',', i);
+        if (j == std::string::npos) j = s.size();
+        std::string x = s.substr(i, j - i);
+        size_t c = x.find(':');
+        if (c != std::string::npos) v.emplace_back(x.substr(0, c), atoi(x.c_str() + c + 1));
+        i = j + 1;
+    }
+    return v;
+}
+inline std::string peer_ip(sock_t s) {
+    sockaddr_in a{};
+    socklen_t n = sizeof a;
+    char b[64] = "";
+    if (getpeername(s, (sockaddr*)&a, &n) == 0) inet_ntop(AF_INET, &a.sin_addr, b, sizeof b);
+    return b;
 }
 inline sock_t tcp_connect(const std::string& host, int port) {
     net_init();

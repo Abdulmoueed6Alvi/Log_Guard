@@ -1,10 +1,14 @@
-﻿// LogGuard distributed WORKER.
+// LogGuard distributed WORKER.
 //
 // Connects to the coordinator, receives byte-range tasks, processes each task
 // with the OpenMP engine (shared-memory parallelism inside the node), and
 // returns the partial aggregate.  Threads: receiver (fills a task queue so
 // the coordinator never blocks), heartbeat sender, and the compute thread
 // (which runs an OpenMP team per task).
+//
+// --coord takes a list (primary,standby).  The worker follows the coordinator
+// that answers WELCOME with the highest epoch of the job; if its coordinator
+// dies or stays silent for --coord-timeout seconds it tries the next address.
 //
 // Usage: lg_worker --coord 192.168.1.10:5555 --data auth.log --threads 8 [--name w1]
 //        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--serve]
@@ -35,15 +39,19 @@ static double g_t0 = now_s();
 int main(int argc, char** argv) {
     Args a(argc, argv);
     std::string coord = a.get("--coord", "127.0.0.1:5555"), data = a.get("--data", "");
-    std::string host = coord.substr(0, coord.find(':'));
-    int port = atoi(coord.substr(coord.find(':') + 1).c_str());
+    auto addrs = parse_addrs(coord);
+    if (addrs.empty()) { WLOG("--coord needs host:port[,host:port]"); return 1; }
+    const bool ha = addrs.size() > 1;
+    double coord_timeout = a.dbl("--coord-timeout", 2.0);
+    size_t ai = 0;                       // address in use
+    u64 job = 0, finished_job = 0; u32 epoch = 0;  // newest coordinator seen
     int threads = (int)a.num("--threads", omp_get_max_threads());
     u64 block = (u64)a.num("--block-kb", 4096) * 1024;
     std::string sched = a.get("--schedule", "dynamic");
     std::string name = a.get("--name", "worker");
     long long die_after_tasks = a.num("--die-after-tasks", -1);
     double die_after_sec = a.dbl("--die-after-sec", -1), hang_after_sec = a.dbl("--hang-after-sec", -1), slow = a.dbl("--slow", 0);
-    double reconnect_sec = a.dbl("--reconnect-sec", 0);
+    double reconnect_sec = a.dbl("--reconnect-sec", ha ? 30 : 0);
     std::string encoding = a.has("--raw") ? "raw" : a.get("--encoding", "sharded");
     if (encoding != "sharded" && encoding != "compact" && encoding != "raw") { WLOG("unknown --encoding %s", encoding.c_str()); return 1; }
     int hb_ms = (int)a.num("--hb-ms", 250);
@@ -56,19 +64,42 @@ int main(int argc, char** argv) {
     u64 tasks_done_total = 0;
     double cum_send = 0, cum_wait = 0, cum_compute = 0, cum_scan = 0, cum_tmerge = 0, cum_enc = 0;
 
+    double t_lost = now_s();
     for (;;) {  // one iteration per connection (reconnect after coordinator restart)
         sock_t s = LG_BADSOCK;
         double tc = now_s();
         for (;;) {
-            s = tcp_connect(host, port);
+            s = tcp_connect(addrs[ai].first, addrs[ai].second);
             if (s != LG_BADSOCK) break;
+            ai = (ai + 1) % addrs.size();
             if (!serve && now_s() - tc > std::max(15.0, reconnect_sec)) { WLOG("cannot connect to %s", coord.c_str()); return 2; }
-            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            std::this_thread::sleep_for(std::chrono::milliseconds(ha ? 50 : 300));
         }
         Writer hello;
         hello.str(name).put((u32)threads).put(local_size);
         if (!send_msg(s, M_HELLO, hello.s)) { LG_CLOSESOCK(s); continue; }
-        WLOG("%s connected to %s (%d threads)", name.c_str(), coord.c_str(), threads);
+        {   // the first answer decides whether this coordinator may lead us
+            u32 type = 0; std::string pl;
+            set_recv_timeout(s, 5000);
+            bool ok = recv_msg(s, type, pl) && type == M_WELCOME, stale = false;
+            if (ok) {
+                PReader r(pl);
+                u64 j = r.get<u64>(); u32 ep = r.get<u32>();
+                stale = j == finished_job || (j == job && ep < epoch);
+                if (stale) { send_msg(s, M_STALE, std::string()); WLOG("refusing outdated coordinator (epoch %u, newest seen %u)", ep, epoch); }
+                else { job = j; epoch = ep; }
+            }
+            if (!ok || stale) {
+                LG_CLOSESOCK(s);
+                if (!serve && now_s() - t_lost > std::max(15.0, reconnect_sec)) { WLOG("no active coordinator"); return 2; }
+                ai = (ai + 1) % addrs.size();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+            set_recv_timeout(s, ha ? (int)(coord_timeout * 1000) : 0);
+            if (ha) set_send_timeout(s, (int)(coord_timeout * 1000));
+        }
+        WLOG("%s connected to %s:%d (%d threads, epoch %u)", name.c_str(), addrs[ai].first.c_str(), addrs[ai].second, threads, epoch);
 
         std::mutex send_mu, qmu;
         std::condition_variable qcv;
@@ -101,6 +132,7 @@ int main(int argc, char** argv) {
                 }
             }
             stop = true;
+            if (ha && !shutdown) sock_abort(s);
             qcv.notify_all();
         });
 
@@ -188,6 +220,8 @@ int main(int argc, char** argv) {
         LG_CLOSESOCK(s);
         rx.join();
         hb.join();
+        t_lost = now_s();
+        if (shutdown) finished_job = job;
         if (shutdown) {
             WLOG("%s shutdown: %llu tasks, compute %.3f s (scan %.3f, merge %.3f, encode %.3f), send %.3f s, idle %.3f s", name.c_str(),
                  (unsigned long long)tasks_done_total, cum_compute, cum_scan, cum_tmerge, cum_enc, cum_send, cum_wait);
@@ -197,8 +231,9 @@ int main(int argc, char** argv) {
             WLOG("--serve: waiting for the next job");
             continue;
         }
-        if (serve) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
-        if (reconnect_sec <= 0) { WLOG("lost connection to coordinator"); return 2; }
+        if (serve && !ha) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); continue; }
+        if (reconnect_sec <= 0 && !serve) { WLOG("lost connection to coordinator"); return 2; }
         WLOG("lost connection, reconnecting...");
+        ai = (ai + 1) % addrs.size();
     }
 }

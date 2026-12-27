@@ -1,4 +1,4 @@
-﻿// LogGuard distributed COORDINATOR (master).
+// LogGuard distributed COORDINATOR (master).
 //
 // * Splits the input into byte-range tasks (data decomposition).
 // * Dynamic, pull-style load balancing: each worker keeps up to --inflight
@@ -25,6 +25,15 @@
 //        [--ship] [--speculate] [--checkpoint ck.bin --checkpoint-every 8 [--resume]]
 //        [--json stats.json] [--ingress-mbps 117] [--merge-threads 4] [--suspect-after 1]
 //        [--checkpoint-mode wal|snapshot]
+//        [--http 8080 [--http-bind 0.0.0.0] [--http-linger 60]]   live dashboard
+// High availability (one standby coordinator on another PC):
+//   primary: lg_coord ... --ha
+//   standby: lg_coord ... --port 5556 --standby-of 192.168.1.10:5555 [--failover-after 1.5]
+//   workers: --coord 192.168.1.10:5555,192.168.1.11:5556
+//   The primary streams every accepted result to the standby, which merges it
+//   at once (hot standby).  When the primary is silent the standby takes over
+//   only after a MAJORITY of the workers has come to it: a worker follows one
+//   coordinator at a time, so two coordinators can never both have a majority.
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -32,7 +41,8 @@
 #include <map>
 #include <mutex>
 #include <thread>
-#include "net.hpp"
+#include <random>
+#include "http.hpp"
 #ifdef _WIN32
 #include <io.h>
 #include <timeapi.h>
@@ -59,7 +69,7 @@ static void wait_until(double deadline) {
 struct Task {
     u64 b = 0, e = 0;
     bool done = false;
-    int attempts = 0;
+    int attempts = 0, owner = 0;
     std::vector<int> runners;
     double t_start = 0, dur = 0;
 };
@@ -82,6 +92,7 @@ struct FailEvent { double t; int worker; std::string name, reason; int requeued;
 // snapshotting the whole aggregate).
 struct Item {
     int id = 0;
+    u64 lines = 0;
     bool replayed = false;  // came from the WAL on --resume: do not log again
     std::string blob, conv;
     ShardedAgg::Sections secs;
@@ -117,7 +128,7 @@ struct Merger {
     std::mutex mu;
     std::condition_variable cv;
     std::vector<std::shared_ptr<Item>> log;
-    bool closing = false;
+    bool closing = false, retain = false;  // retain: keep blobs for a standby that joins later
     ShardedAgg global;
     int M = 4;
     std::vector<std::thread> th;
@@ -135,10 +146,10 @@ struct Merger {
         for (int j = 0; j < M; j++) th.emplace_back([this, j] { run(j); });
         if (wal) walth = std::thread([this] { wal_run(); });
     }
-    void push(int id, std::string&& blob, bool replayed = false) {
+    void push(int id, std::string&& blob, bool replayed = false, u64 lines = 0) {
         auto it = std::make_shared<Item>();
-        it->id = id; it->replayed = replayed; it->blob = std::move(blob);
-        it->mleft = M; it->refs = M + (wal ? 1 : 0);
+        it->id = id; it->lines = lines; it->replayed = replayed; it->blob = std::move(blob);
+        it->mleft = M; it->refs = M + (wal ? 1 : 0) + (retain ? 1 : 0);
         std::lock_guard<std::mutex> g(mu);
         log.push_back(std::move(it));
         cv.notify_all();
@@ -233,6 +244,43 @@ struct Merger {
         ck_count++;
         CLOG("snapshot checkpoint %d written: %zu/%u tasks merged, %.1f MB, %.3f s", ck_count, merged.size(), ntasks,
              (w.s.size() + blob.size()) / 1e6, now_s() - t0);
+    }
+};
+
+// ------------------------------------------------------- hot standby
+// Primary side: one thread per standby walks the same result log as the merge
+// threads and forwards every accepted result; idle periods carry heartbeats.
+struct Replicator {
+    sock_t s = LG_BADSOCK; std::string ip; int port = 0;
+    std::thread th; std::atomic<bool> lost{false}, done{false};
+    std::atomic<int> workers{0}; std::atomic<size_t> sent{0}; std::atomic<u64> bytes{0};
+    void start(Merger& m, const std::string& meta) {
+        th = std::thread([this, &m, meta] {
+            size_t cur = 0;
+            bool ok = send_msg(s, M_REPL_META, meta);
+            while (ok) {
+                std::shared_ptr<Item> it;
+                {
+                    std::unique_lock<std::mutex> g(m.mu);
+                    m.cv.wait_for(g, std::chrono::milliseconds(200), [&] { return cur < m.log.size() || done; });
+                    if (cur < m.log.size()) it = m.log[cur++];
+                }
+                if (it) {
+                    Writer w;
+                    w.put((u32)it->id).put(it->lines);
+                    w.s += it->blob;
+                    ok = send_msg(s, M_REPL_RESULT, w.s);
+                    if (ok) { sent++; bytes += w.s.size(); }
+                } else if (done) { send_msg(s, M_REPL_DONE, std::string()); break; }
+                else { Writer w; w.put((u32)workers.load()); ok = send_msg(s, M_HEARTBEAT, w.s); }
+            }
+            if (!ok) lost = true;
+            LG_CLOSESOCK(s);
+        });
+    }
+    void finish(Merger& m) {
+        { std::lock_guard<std::mutex> g(m.mu); done = true; m.cv.notify_all(); }
+        if (th.joinable()) th.join();
     }
 };
 
@@ -374,6 +422,111 @@ int main(int argc, char** argv) {
     double t_start = 0;
     m.start();
 
+    // ---- high availability + dashboard state
+    const std::string standby_of = a.get("--standby-of", "");
+    const bool ha = a.has("--ha") || !standby_of.empty();
+    double failover_after = a.dbl("--failover-after", 1.5);
+    bool is_standby = !standby_of.empty(), primary_lost = false, was_standby = is_standby;
+    u32 epoch = 1; u64 job = 0; int known_workers = expect, quorum = 0;
+    double t_primary_lost = 0, t_takeover = -1; size_t replicated = 0; u64 repl_lines = 0;
+    { std::random_device rd; job = ((u64)rd() << 32) ^ rd() ^ (u64)(now_s() * 1e6); }
+    std::vector<std::unique_ptr<Replicator>> reps;
+    double t_probe = 0, t_coord_hb = 0;
+    Dashboard dash;
+    int http = (int)a.num("--http", 0);
+    if (http && dash.start(a.get("--http-bind", "127.0.0.1"), http)) CLOG("dashboard: http://localhost:%d/", http);
+    else if (http) CLOG("dashboard: cannot listen on port %d", http);
+    auto rel = [&] { return started ? now_s() - t_start : 0.0; };
+    std::string phase = "waiting";
+    double t_end = -1;
+    auto snapshot = [&] {
+        std::string o = "{\"title\":" + jstr("Failed-login analysis of " + data) + ",\"job\":\"" + std::to_string(job) + "\",\"phase\":\"" + phase + "\",\"unit\":\"tasks\"";
+        if (ha) o += std::string(",\"role\":\"") + (is_standby ? "standby" : was_standby ? "new primary" : "primary") + "\",\"epoch\":" + jint(epoch);
+        u64 ln = repl_lines;
+        for (auto& w : W) ln += w.lines;
+        o += ",\"elapsed\":" + jnum(t_end >= 0 ? t_end : rel()) + ",\"done\":" + jint(done_count) + ",\"total\":" + jint(tasks.size()) + ",\"lines\":" + jint(ln);
+        std::string st, ow;
+        for (auto& t : tasks) {
+            st += t.done ? 'd' : t.runners.empty() ? '.' : 'r';
+            ow += (ow.empty() ? "" : ",") + std::to_string(t.done ? std::max(0, t.owner) : t.runners.empty() ? 0 : t.runners.back());
+        }
+        o += ",\"tstate\":\"" + st + "\",\"towner\":[" + ow + "],\"nodes\":[";
+        for (size_t i = 0; i < W.size(); i++) {
+            auto& w = W[i];
+            o += std::string(i ? "," : "") + "{\"name\":" + jstr(w.name) + ",\"state\":\"" + (!w.alive ? "dead" : w.suspected ? "suspected" : t_end >= 0 ? "finished" : "alive") +
+                 "\",\"threads\":" + jint((u64)w.threads) + ",\"done\":" + jint(w.tasks_done) + ",\"busy\":" + jint(w.inflight.size()) + ",\"lines\":" + jint(w.lines) +
+                 ",\"info\":" + jstr("received " + std::to_string(w.bytes_in / 1000000) + " MB") + "}";
+        }
+        return o + "]," + dash.tail() + "}";
+    };
+    m.retain = ha;
+    auto promote_ready = [&] { int c = 0; for (auto& w : W) c += w.alive; return c >= quorum; };
+
+    // Standby side: follow the primary until it finishes or falls silent.
+    if (is_standby) {
+        auto ad = parse_addrs(standby_of);
+        if (ad.empty()) { CLOG("--standby-of needs host:port"); return 1; }
+        sock_t ps = LG_BADSOCK;
+        for (double t = now_s(); ps == LG_BADSOCK && now_s() - t < 60;) {
+            ps = tcp_connect(ad[0].first, ad[0].second);
+            if (ps == LG_BADSOCK) std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        if (ps == LG_BADSOCK) { CLOG("no primary at %s", standby_of.c_str()); return 1; }
+        Writer h; h.put((u32)port);
+        send_msg(ps, M_REPL_HELLO, h.s);
+        set_recv_timeout(ps, (int)(failover_after * 1000));
+        phase = "standby";
+        CLOG("standby: following primary %s (failover after %.1f s of silence)", standby_of.c_str(), failover_after);
+        std::mutex wm; bool stop = false, finished = false;
+        std::thread refuse([&] {  // workers that ask too early are sent back to the primary
+            while (!stop) {
+                fd_set rd; FD_ZERO(&rd); FD_SET(ls, &rd);
+                timeval tv{0, 20000};
+                if (select((int)ls + 1, &rd, nullptr, nullptr, &tv) <= 0) continue;
+                std::lock_guard<std::mutex> g(wm);
+                if (stop) break;  // leave the connection for the main loop
+                sock_t c = accept(ls, nullptr, nullptr);
+                if (c == LG_BADSOCK) continue;
+                set_recv_timeout(c, 1000);
+                u32 ty; std::string pl;
+                if (recv_msg(c, ty, pl)) send_msg(c, M_NOTLEADER, std::string());
+                LG_CLOSESOCK(c);
+            }
+        });
+        bool meta = false, bad = false;
+        for (;;) {
+            u32 ty; std::string pl;
+            if (!recv_msg(ps, ty, pl)) break;
+            PReader r(pl);
+            if (ty == M_REPL_META) {
+                u64 sz = r.get<u64>(), tb = r.get<u64>(); u32 nt = r.get<u32>(); job = r.get<u64>(); epoch = r.get<u32>(); known_workers = (int)r.get<u32>();
+                if (sz != size || tb != task_bytes || nt != tasks.size()) { CLOG("standby: my --data or --task-mb differs from the primary's"); bad = true; break; }
+                meta = true;
+            } else if (ty == M_HEARTBEAT) { u32 n = r.get<u32>(); if (n) known_workers = (int)n; }
+            else if (ty == M_REPL_RESULT) {
+                u32 id = r.get<u32>(); u64 ln = r.get<u64>();
+                if (id < tasks.size() && !tasks[id].done) {
+                    tasks[id].done = true; tasks[id].owner = -1; done_count++; replicated++; repl_lines += ln;
+                    m.push((int)id, pl.substr(r.p), false, ln);
+                }
+            } else if (ty == M_REPL_DONE) { finished = true; break; }
+            if (dash.due()) dash.publish(snapshot());
+        }
+        { std::lock_guard<std::mutex> g(wm); stop = true; }
+        refuse.join();
+        LG_CLOSESOCK(ps);
+        if (bad || !meta || finished) {
+            CLOG(finished ? "standby: primary finished the job, nothing to do" : "standby: no usable primary");
+            m.finish(); LG_CLOSESOCK(ls);
+            return finished ? 0 : 1;
+        }
+        primary_lost = true; t_primary_lost = now_s(); epoch++;
+        quorum = known_workers / 2 + 1;
+        CLOG("standby: PRIMARY LOST with %zu/%zu results replicated; waiting for a majority (%d of %d workers)", replicated, tasks.size(), quorum, known_workers);
+        dash.event(0, "bad", "Primary coordinator lost, " + std::to_string(replicated) + " results already replicated");
+        phase = "election";
+    }
+
     auto alive_count = [&] { int c = 0; for (auto& w : W) c += w.alive; return c; };
     auto mark_dead = [&](WorkerC& w, const char* reason) {
         if (!w.alive) return;
@@ -392,6 +545,7 @@ int main(int argc, char** argv) {
         w.suspected = false;
         CLOG("FAILURE DETECTED: worker %d (%s) %s; %d in-flight task(s) re-queued; %d worker(s) alive", w.id, w.name.c_str(),
              reason, fe.requeued, alive_count());
+        dash.event(rel(), "bad", w.name + " lost (" + reason + "), " + std::to_string(fe.requeued) + " tasks go to other nodes");
         fails.push_back(fe);
     };
     auto send_task = [&](WorkerC& w, int id) {
@@ -425,7 +579,33 @@ int main(int argc, char** argv) {
 
     size_t next_pending_hint = 0;
     bool waiting_logged = false;
-    while (done_count < tasks.size()) {
+    while (done_count < tasks.size() || (is_standby && !started)) {
+        if (dash.due()) dash.publish(snapshot());
+        if (ha) {
+            for (auto& rp : reps) {
+                rp->workers = alive_count();
+                if (rp->lost && rp->port > 0 && alive_count() == 0 && now_s() - t_probe > 1) {  // am I the stale one?
+                    t_probe = now_s();
+                    sock_t p = tcp_connect(rp->ip, rp->port);
+                    if (p == LG_BADSOCK) continue;
+                    set_recv_timeout(p, 1000);
+                    u32 ty; std::string pl;
+                    send_msg(p, M_PROBE, std::string());
+                    if (recv_msg(p, ty, pl) && ty == M_WELCOME) {
+                        PReader r(pl);
+                        if (r.get<u64>() == job && r.get<u32>() > epoch) { CLOG("STEPPING DOWN: the standby leads this job now"); std::_Exit(5); }
+                    }
+                    LG_CLOSESOCK(p);
+                }
+            }
+            if (now_s() - t_coord_hb > 0.25) {  // workers watch the coordinator as well
+                t_coord_hb = now_s();
+                for (auto& w : W) if (w.alive && !send_msg(w.s, M_HEARTBEAT, std::string())) mark_dead(w, "send failed");
+            }
+            if (primary_lost && !started && now_s() - t_primary_lost > a.dbl("--quorum-wait", 30)) {
+                CLOG("standby: no majority of workers, not taking over"); std::_Exit(6);
+            }
+        }
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(ls, &rd);
@@ -440,7 +620,22 @@ int main(int argc, char** argv) {
                 set_nodelay(cs);
                 set_recv_timeout(cs, 15000);
                 u32 type; std::string pl;
-                if (recv_msg(cs, type, pl) && type == M_HELLO) {
+                const bool got = recv_msg(cs, type, pl);
+                Writer wel; wel.put(job).put(epoch);
+                if (got && type == M_REPL_HELLO && ha) {
+                    PReader pr(pl);
+                    std::unique_ptr<Replicator> rp(new Replicator);
+                    rp->s = cs; rp->port = (int)pr.get<u32>(); rp->ip = peer_ip(cs); rp->workers = alive_count();
+                    Writer meta;
+                    meta.put(size).put(task_bytes).put((u32)tasks.size()).put(job).put(epoch).put((u32)expect);
+                    rp->start(m, meta.s);
+                    CLOG("standby coordinator joined from %s:%d", rp->ip.c_str(), rp->port);
+                    dash.event(rel(), "good", "Standby coordinator joined");
+                    reps.push_back(std::move(rp));
+                } else if (got && type == M_PROBE) {
+                    if (started) send_msg(cs, M_WELCOME, wel.s);
+                    LG_CLOSESOCK(cs);
+                } else if (got && type == M_HELLO) {
                     PReader pr(pl);
                     WorkerC w;
                     w.id = (int)W.size(); w.s = cs; w.name = pr.str(); w.threads = (int)pr.get<u32>(); w.local_size = pr.get<u64>();
@@ -449,7 +644,9 @@ int main(int argc, char** argv) {
                         CLOG("rejecting %s: local replica is %llu bytes, expected %llu", w.name.c_str(), (unsigned long long)w.local_size, (unsigned long long)size);
                         LG_CLOSESOCK(cs);
                     } else {
+                        send_msg(cs, M_WELCOME, wel.s);
                         W.push_back(w);
+                        dash.event(rel(), "good", w.name + " joined with " + std::to_string(w.threads) + " threads");
                         CLOG("worker %d (%s, %d threads) joined%s", w.id, w.name.c_str(), w.threads, started ? " during the run" : "");
                         waiting_logged = false;
                     }
@@ -470,6 +667,7 @@ int main(int argc, char** argv) {
                 double r1 = now_s();
                 w.last_seen = r1;
                 w.bytes_in += pl.size() + sizeof(MsgHdr);
+                if (type == M_STALE) { CLOG("STEPPING DOWN: a worker reports a newer coordinator"); std::_Exit(5); }
                 if (type != M_RESULT) continue;
                 t_recv += r1 - r0;
                 PReader pr(pl);
@@ -481,7 +679,7 @@ int main(int argc, char** argv) {
                 Task& t = tasks[(size_t)id];
                 t.runners.erase(std::remove(t.runners.begin(), t.runners.end(), w.id), t.runners.end());
                 if (t.done) { dup_results++; continue; }
-                t.done = true;
+                t.done = true; t.owner = w.id;
                 t.dur = r1 - t.t_start;
                 durations.push_back(t.dur);
                 w.tasks_done++; w.lines += lines; w.task_compute += comp;
@@ -490,9 +688,10 @@ int main(int argc, char** argv) {
                     if (fe.t_recovered < 0 && std::find(fe.tasks.begin(), fe.tasks.end(), id) != fe.tasks.end()) {
                         bool all = true;
                         for (int x : fe.tasks) all = all && tasks[(size_t)x].done;
-                        if (all) { fe.t_recovered = r1 - t_start; CLOG("recovery complete for failure of %s (%.3f s after detection)", fe.name.c_str(), fe.t_recovered - fe.t); }
+                        if (all) { fe.t_recovered = r1 - t_start; CLOG("recovery complete for failure of %s (%.3f s after detection)", fe.name.c_str(), fe.t_recovered - fe.t);
+                            dash.event(rel(), "good", "All work of " + fe.name + " has been redone by other nodes"); }
                     }
-                m.push(id, pl.substr(pr.p));
+                m.push(id, pl.substr(pr.p), false, lines);
             }
         }
         now = now_s();
@@ -505,6 +704,7 @@ int main(int argc, char** argv) {
                 if (!w.suspected) {
                     w.suspected = true; w.t_suspect = started ? now - t_start : 0; suspects++;
                     if (t_first_suspect < 0) t_first_suspect = w.t_suspect;
+                    dash.event(rel(), "bad", w.name + " is silent, its tasks are being re-executed");
                     CLOG("worker %d (%s) SUSPECTED: silent for %.2f s; its %zu in-flight task(s) will be re-executed", w.id,
                          w.name.c_str(), silent, w.inflight.size());
                 }
@@ -515,8 +715,13 @@ int main(int argc, char** argv) {
             any_suspected = any_suspected || w.suspected;
         }
         if (!started) {
-            if (alive_count() < expect) continue;
-            started = true;
+            if (primary_lost) {
+                if (!promote_ready()) continue;
+                is_standby = false; t_takeover = now_s() - t_primary_lost;
+                CLOG("TAKEOVER: now primary (epoch %u) %.3f s after the primary was lost, %zu tasks left", epoch, t_takeover, tasks.size() - done_count);
+                dash.event(0, "good", "Standby took over as primary, " + std::to_string(tasks.size() - done_count) + " tasks left");
+            } else if (alive_count() < expect || (a.has("--wait-standby") && reps.empty())) continue;
+            started = true; phase = "running";
             t_start = now_s();
             CLOG("%d worker(s) connected - job started", alive_count());
         }
@@ -567,18 +772,36 @@ int main(int argc, char** argv) {
         if (alive_count() == 0 && !waiting_logged) { CLOG("no live workers - waiting for a worker to (re)join"); waiting_logged = true; }
     }
     double t_dist = now_s() - t_start;
+    phase = "merging";
+    if (dash.on()) dash.publish(snapshot());
     m.finish();
     double t_after_merge = now_s() - t_start;
     for (auto& w : W) if (w.alive) { send_msg(w.s, M_SHUTDOWN, std::string()); LG_CLOSESOCK(w.s); }
-    LG_CLOSESOCK(ls);
     double f0 = now_s();
     FinalTimes ft;
     std::string rep = build_report(m.global, &ft);
     write_file(outp, rep);
+    for (auto& rp : reps) rp->finish(m);  // only now may the standby stand down
+    LG_CLOSESOCK(ls);
     double t_final = now_s() - f0;
     double t_total = now_s() - t_start;
     CLOG("done: %zu tasks, %llu lines, total %.3f s (distributed phase %.3f s, merge-tail %.3f s, finalize %.3f s)",
          tasks.size(), (unsigned long long)m.global.lines(), t_total, t_dist, t_after_merge - t_dist, t_final);
+
+    if (dash.on()) {
+        t_end = t_total; phase = "done";
+        std::vector<std::string> fl;
+        size_t p0 = rep.find("[FLAGGED]"), p1 = rep.find("[TOP_IPS");
+        for (size_t i = rep.find('\n', p0) + 1; i < p1;) { size_t j = rep.find('\n', i); fl.push_back(rep.substr(i, j - i)); i = j + 1; }
+        for (size_t i = fl.size(); i-- > 0;) {
+            std::vector<std::string> c; size_t x = 0;
+            for (;;) { size_t y = fl[i].find('|', x); c.push_back(fl[i].substr(x, y - x)); if (y == std::string::npos) break; x = y + 1; }
+            if (c.size() >= 10) dash.alert(t_total, c[9] == "SPRAY" ? "Password spraying" : "Brute force", c[8], c[0],
+                                           c[1] + " failures, " + c[4] + " usernames, first alert " + c[6]);
+        }
+        dash.event(t_total, "good", "Report written: " + std::to_string(fl.size()) + " addresses flagged");
+        dash.publish(snapshot());
+    }
 
     // ---------------------------------------------------------- JSON stats
     std::string js;
@@ -602,6 +825,11 @@ int main(int argc, char** argv) {
              m.ck_path.empty() ? "none" : m.ck_mode.c_str(), (unsigned long long)m.wal_bytes, m.wal_syncs,
              (unsigned long long)suspects, (unsigned long long)orphan_reissued, merge_busy_sum, t_first_suspect);
     js = b;
+    size_t rs = 0; u64 rb = 0;
+    for (auto& rp : reps) { rs += rp->sent; rb += rp->bytes; }
+    snprintf(b, sizeof b, "\"epoch\":%u,\"ha\":%s,\"took_over\":%s,\"t_takeover\":%.4f,\"replicated_in\":%zu,\"replicated_out\":%zu,\"repl_bytes\":%llu,",
+             epoch, ha ? "true" : "false", was_standby ? "true" : "false", t_takeover, replicated, rs, (unsigned long long)rb);
+    js += b;
     js += "\"per_worker\":[";
     for (size_t i = 0; i < W.size(); i++) {
         auto& w = W[i];
@@ -624,5 +852,7 @@ int main(int argc, char** argv) {
     printf("%s\n", js.c_str());
     std::string jp = a.get("--json", "");
     if (!jp.empty()) write_file(jp, js + "\n");
+    fflush(stdout);
+    dash.linger(a.dbl("--http-linger", 0));
     return 0;
 }
