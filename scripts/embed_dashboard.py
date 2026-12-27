@@ -9,3 +9,9 @@ with open(os.path.join(R, "src", "dashboard_html.inc"), "w", newline="\n") as f:
         f.write('R"LGD(' + s[i:i + 8000] + ')LGD",\n')
     f.write("nullptr};\n")
 print("embedded", len(s), "bytes")
+s = open(os.path.join(R, "src", "gpu_kernel.cu"), encoding="utf-8").read()
+with open(os.path.join(R, "src", "gpu_kernel.inc"), "w", newline="\n") as f:
+    f.write("// generated from src/gpu_kernel.cu, do not edit\nstatic const char* const GPU_KERNEL[] = {\n")
+    for i in range(0, len(s), 8000):
+        f.write('R"LGD(' + s[i:i + 8000] + ')LGD",\n')
+    f.write("nullptr};\n")
