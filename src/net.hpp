@@ -230,4 +230,13 @@ struct PReader {
     }
     std::string str() { u32 n = get<u32>(); if (p + n > s.size()) throw std::runtime_error("short payload"); std::string v = s.substr(p, n); p += n; return v; }
 };
+
+// Ends the process at once. std::_Exit can hang on Windows (1467 runs: 12 hung) while threads are still starting.
+[[noreturn]] inline void quit_now(int code) {
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), (UINT)code);
+#endif
+    std::_Exit(code);
+}
+
 }  // namespace lg

@@ -600,7 +600,7 @@ int main(int argc, char** argv) {
                     send_msg(p, M_PROBE, std::string());
                     if (recv_msg(p, ty, pl) && ty == M_WELCOME) {
                         PReader r(pl);
-                        if (r.get<u64>() == job && r.get<u32>() > epoch) { CLOG("STEPPING DOWN: the standby leads this job now"); std::_Exit(5); }
+                        if (r.get<u64>() == job && r.get<u32>() > epoch) { CLOG("STEPPING DOWN: the standby leads this job now"); lg::quit_now(5); }
                     }
                     LG_CLOSESOCK(p);
                 }
@@ -610,7 +610,7 @@ int main(int argc, char** argv) {
                 for (auto& w : W) if (w.alive && !send_msg(w.s, M_HEARTBEAT, std::string())) mark_dead(w, "send failed");
             }
             if (primary_lost && !started && now_s() - t_primary_lost > a.dbl("--quorum-wait", 30)) {
-                CLOG("standby: no majority of workers, not taking over"); std::_Exit(6);
+                CLOG("standby: no majority of workers, not taking over"); lg::quit_now(6);
             }
         }
         fd_set rd;
@@ -679,7 +679,7 @@ int main(int argc, char** argv) {
                 double r1 = now_s();
                 w.last_seen = r1;
                 w.bytes_in += pl.size() + sizeof(MsgHdr);
-                if (type == M_STALE) { CLOG("STEPPING DOWN: a worker reports a newer coordinator"); std::_Exit(5); }
+                if (type == M_STALE) { CLOG("STEPPING DOWN: a worker reports a newer coordinator"); lg::quit_now(5); }
                 if (type != M_RESULT) continue;
                 t_recv += r1 - r0;
                 PReader pr(pl);
@@ -737,7 +737,7 @@ int main(int argc, char** argv) {
             t_start = now_s();
             CLOG("%d worker(s) connected - job started", alive_count());
         }
-        if (die_after >= 0 && started && (long long)done_count >= die_after) { CLOG("FAULT INJECTION: coordinator crash after %zu results", done_count); std::_Exit(3); }
+        if (die_after >= 0 && started && (long long)done_count >= die_after) { CLOG("FAULT INJECTION: coordinator crash after %zu results", done_count); lg::quit_now(3); }
         if (!crash_worker.empty() && !crash_sent && done_count >= crash_after)
             for (auto& w : W) if (w.alive && w.name == crash_worker) { crash_sent = true; CLOG("ordering %s to crash", w.name.c_str()); send_msg(w.s, M_CRASH, std::string()); }
         // ---- scheduling: fill every alive worker up to `inflight` tasks

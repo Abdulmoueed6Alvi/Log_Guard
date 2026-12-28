@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
             u32 type; std::string payload;
             while (!stop) {
                 if (!recv_msg(s, type, payload)) break;
-                if (type == M_CRASH && a.has("--allow-test-crash")) { WLOG("FAULT INJECTION: crash ordered by the coordinator"); std::_Exit(3); }
+                if (type == M_CRASH && a.has("--allow-test-crash")) { WLOG("FAULT INJECTION: crash ordered by the coordinator"); lg::quit_now(3); }
                 if (type == M_SHUTDOWN) { shutdown = true; break; }
                 if (type == M_TASK) {
                     PReader r(payload);
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
                 if (die_after_sec >= 0) std::thread([=] {
                     std::this_thread::sleep_for(std::chrono::milliseconds((long long)(die_after_sec * 1000)));
                     WLOG("FAULT INJECTION: simulated crash after %.1f s", die_after_sec);
-                    std::_Exit(3);
+                    lg::quit_now(3);
                 }).detach();
                 if (hang_after_sec >= 0) std::thread([&, hang_after_sec] {
                     std::this_thread::sleep_for(std::chrono::milliseconds((long long)(hang_after_sec * 1000)));
@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
             }
             if (die_after_tasks >= 0 && (long long)tasks_done_total >= die_after_tasks) {
                 WLOG("FAULT INJECTION: simulated crash on task %u after %llu tasks", t.id, (unsigned long long)tasks_done_total);
-                std::_Exit(3);
+                lg::quit_now(3);
             }
             double c0 = now_s();
             EngineStats es;
@@ -198,7 +198,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < threads; i++) task_lines += locals[(size_t)i].lines;
             } catch (std::exception& ex) {
                 WLOG("task %u failed: %s", t.id, ex.what());
-                std::_Exit(4);
+                lg::quit_now(4);
             }
             double compute = now_s() - c0;
             cum_compute += compute;

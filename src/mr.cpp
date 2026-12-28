@@ -284,13 +284,13 @@ static int run_node(const Args& a) {
             std::string pl;
             { std::unique_lock<std::mutex> g(qmu); qcv.wait(g, [&] { return stop || !maps.empty(); }); if (stop) return; pl = std::move(maps.front()); maps.pop_front(); }
             if (done == 0 && hang_sec >= 0) std::thread([&] { std::this_thread::sleep_for(std::chrono::milliseconds((long long)(hang_sec * 1000))); LOG("FAULT: node frozen"); hang = true; }).detach();
-            if (die_maps >= 0 && done >= die_maps) { LOG("FAULT: crash after %lld map tasks", done); std::_Exit(3); }
+            if (die_maps >= 0 && done >= die_maps) { LOG("FAULT: crash after %lld map tasks", done); lg::quit_now(3); }
             PReader r(pl);
             u32 m = r.get<u32>(), f = r.get<u32>(); u64 b = r.get<u64>(), e = r.get<u64>(); u32 R = r.get<u32>();
             double t0 = now_s();
             for (auto& l : loc) l.reset();
             auto out = std::make_shared<std::vector<std::string>>();
-            try { scan(files.at(f), b, e, T, cx, loc); } catch (std::exception& x) { LOG("map %u: %s", m, x.what()); std::_Exit(4); }
+            try { scan(files.at(f), b, e, T, cx, loc); } catch (std::exception& x) { LOG("map %u: %s", m, x.what()); lg::quit_now(4); }
             encode_parts(loc, (int)R, T, *out);
             Totals tt; u64 bytes = 0;
             for (auto& l : loc) tt.add(l.tot);
@@ -308,7 +308,7 @@ static int run_node(const Args& a) {
         for (;;) {
             std::string pl;
             { std::unique_lock<std::mutex> g(qmu); qcv.wait(g, [&] { return stop || !reds.empty(); }); if (stop) return; pl = std::move(reds.front()); reds.pop_front(); }
-            if (die_red) { LOG("FAULT: crash in the reduce phase"); std::_Exit(3); }
+            if (die_red) { LOG("FAULT: crash in the reduce phase"); lg::quit_now(3); }
             PReader r(pl);
             u32 red = r.get<u32>(), h0 = r.get<u32>(), np = r.get<u32>();
             RedIn in; double t0 = now_s(), tf = 0; u64 remote = 0, localb = 0; int bad = -1;
@@ -349,13 +349,13 @@ static int run_node(const Args& a) {
     u32 ty; std::string pl; bool bye = false;
     while (recv_msg(s, ty, pl)) {
         if (ty == MM_BYE) { bye = true; break; }
-        if (ty == MM_CRASH) { if (a.has("--allow-test-crash")) { LOG("FAULT: crash ordered by the coordinator"); std::_Exit(3); } continue; }
+        if (ty == MM_CRASH) { if (a.has("--allow-test-crash")) { LOG("FAULT: crash ordered by the coordinator"); lg::quit_now(3); } continue; }
         std::lock_guard<std::mutex> g(qmu);
         if (ty == MM_MAP) maps.push_back(pl); else if (ty == MM_REDUCE) reds.push_back(pl);
         qcv.notify_all();
     }
     LOG(bye ? "job finished, %.1f MB served to other nodes" : "connection to the coordinator lost (%.1f MB served)", (double)served / 1e6);
-    std::_Exit(bye ? 0 : 2);
+    lg::quit_now(bye ? 0 : 2);
 }
 
 // -------------------------------------------------------------- coordinator

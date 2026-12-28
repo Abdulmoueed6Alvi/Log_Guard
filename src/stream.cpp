@@ -116,7 +116,7 @@ static int run_detector(const Args& a) {
             if (ty == SM_INIT) h0 = r.get<u32>();
             else if (ty == SM_BATCH) {
                 u64 seq = r.get<u64>(); int snap = (int)r.get<u32>();
-                if (die >= 0 && nb >= die) { LOG("FAULT: crash after %lld batches", nb); std::_Exit(3); }
+                if (die >= 0 && nb >= die) { LOG("FAULT: crash after %lld batches", nb); lg::quit_now(3); }
                 while (hang >= 0 && nb >= hang) std::this_thread::sleep_for(std::chrono::seconds(1));
                 process((const Ev*)(pl.data() + r.p), (pl.size() - r.p) / sizeof(Ev));
                 Writer w; w.put(seq); put_hits(w); w.put((u32)snap);
@@ -319,7 +319,7 @@ static int run_agent(const Args& a) {
         double tf = now_s(); if (t_fail < 0) t_fail = tf;
         std::vector<int> live;
         for (int i = 0; i < (int)D.size(); i++) if (D[(size_t)i].alive) live.push_back(i);
-        if (live.empty()) { LOG("no detector left"); std::_Exit(2); }
+        if (live.empty()) { LOG("no detector left"); lg::quit_now(2); }
         // batches waiting for the lost node: its part is replayed below
         int np = 0; size_t ne = 0;
         std::vector<std::pair<int, std::string>> send;
