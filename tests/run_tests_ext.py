@@ -93,7 +93,8 @@ def slownet():
             L.close()
         return j if rd(o) == rd(b) else None
     j = go(); check("worker behind a slow link (2 MB/s): same report, not declared dead", j and j["failures"] == 0, j and f"{j['t_total']} s")
-    j = go(stall_after=5_000_000); check("link stalls in the middle of a result: job still finishes", j and j["failures"] == 1, j and f"{j['t_total']} s")
+    j = go(stall_after=5_000_000); # a fast PC redoes the silent node's work before the 3 s timeout: then the node is only suspected, never declared dead
+    check("link stalls in the middle of a result: job still finishes", j and j["failures"] + j["suspects"] >= 1, j and f"{j['t_total']} s, {j['suspects']} suspected, {j['failures']} lost")
 
 def panel():
     """The control panel from a private copy of the kit. It needs ports 5555-5803 and 8090-8091 free."""
