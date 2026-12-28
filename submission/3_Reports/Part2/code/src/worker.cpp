@@ -1,0 +1,175 @@
+﻿// LogGuard distributed WORKER.
+//
+// Connects to the coordinator, receives byte-range tasks, processes each task
+// with the OpenMP engine (shared-memory parallelism inside the node), and
+// returns the partial aggregate.  Threads: receiver (fills a task queue so
+// the coordinator never blocks), heartbeat sender, and the compute thread
+// (which runs an OpenMP team per task).
+//
+// Usage: lg_worker --coord 192.168.1.10:5555 --data auth.log --threads 8 [--name w1]
+//        [--block-kb 4096] [--schedule dynamic] [--reconnect-sec 0] [--raw]
+//  fault injection (for experiments):
+//        [--die-after-tasks K]  crash (process exit) when the (K+1)-th task arrives
+//        [--die-after-sec S]    crash S seconds after the first task arrives
+//        [--hang-after-sec S]   freeze (no heartbeats, no results) after S seconds
+//        [--slow F]             straggler: sleep F x compute time after each task
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include "engine.hpp"
+#include "net.hpp"
+
+using namespace lg;
+
+struct TaskMsg { u32 id; u64 b, e, total, base; u8 shipped; std::string bytes; };
+
+static double g_t0 = now_s();
+#define WLOG(...) do { fprintf(stderr, "[worker %7.3f] ", now_s() - g_t0); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); fflush(stderr); } while (0)
+
+int main(int argc, char** argv) {
+    Args a(argc, argv);
+    std::string coord = a.get("--coord", "127.0.0.1:5555"), data = a.get("--data", "");
+    std::string host = coord.substr(0, coord.find(':'));
+    int port = atoi(coord.substr(coord.find(':') + 1).c_str());
+    int threads = (int)a.num("--threads", omp_get_max_threads());
+    u64 block = (u64)a.num("--block-kb", 4096) * 1024;
+    std::string sched = a.get("--schedule", "dynamic");
+    std::string name = a.get("--name", "worker");
+    long long die_after_tasks = a.num("--die-after-tasks", -1);
+    double die_after_sec = a.dbl("--die-after-sec", -1), hang_after_sec = a.dbl("--hang-after-sec", -1), slow = a.dbl("--slow", 0);
+    double reconnect_sec = a.dbl("--reconnect-sec", 0);
+    bool compact = !a.has("--raw");  // compact result encoding (default) vs raw fixed-width encoding
+    u64 local_size = data.empty() ? 0 : file_size(data);
+
+    std::atomic<bool> hang{false}, fault_armed{false};
+    u64 tasks_done_total = 0;
+    double cum_send = 0, cum_wait = 0, cum_compute = 0;
+
+    for (;;) {  // one iteration per connection (reconnect after coordinator restart)
+        sock_t s = LG_BADSOCK;
+        double tc = now_s();
+        for (;;) {
+            s = tcp_connect(host, port);
+            if (s != LG_BADSOCK) break;
+            if (now_s() - tc > std::max(15.0, reconnect_sec)) { WLOG("cannot connect to %s", coord.c_str()); return 2; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        Writer hello;
+        hello.str(name).put((u32)threads).put(local_size);
+        if (!send_msg(s, M_HELLO, hello.s)) { LG_CLOSESOCK(s); continue; }
+        WLOG("%s connected to %s (%d threads)", name.c_str(), coord.c_str(), threads);
+
+        std::mutex send_mu, qmu;
+        std::condition_variable qcv;
+        std::deque<TaskMsg> q;
+        std::atomic<bool> stop{false}, shutdown{false};
+
+        std::thread hb([&] {
+            while (!stop) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                if (stop) break;
+                if (hang) continue;  // frozen node: stops heart-beating
+                std::lock_guard<std::mutex> g(send_mu);
+                if (!send_msg(s, M_HEARTBEAT, std::string())) { stop = true; qcv.notify_all(); }
+            }
+        });
+        std::thread rx([&] {
+            u32 type; std::string payload;
+            while (!stop) {
+                if (!recv_msg(s, type, payload)) break;
+                if (type == M_SHUTDOWN) { shutdown = true; break; }
+                if (type == M_TASK) {
+                    PReader r(payload);
+                    TaskMsg t;
+                    t.id = r.get<u32>(); t.b = r.get<u64>(); t.e = r.get<u64>(); t.total = r.get<u64>();
+                    t.shipped = r.get<u8>(); t.base = r.get<u64>();
+                    if (t.shipped) t.bytes = payload.substr(r.p);
+                    std::lock_guard<std::mutex> g(qmu);
+                    q.push_back(std::move(t));
+                    qcv.notify_all();
+                }
+            }
+            stop = true;
+            qcv.notify_all();
+        });
+
+        for (;;) {
+            double w0 = now_s();
+            TaskMsg t;
+            {
+                std::unique_lock<std::mutex> g(qmu);
+                qcv.wait(g, [&] { return stop || !q.empty(); });
+                if (q.empty()) break;
+                t = std::move(q.front());
+                q.pop_front();
+            }
+            if (tasks_done_total > 0) cum_wait += now_s() - w0;  // idle waiting for work
+            if (!fault_armed) {
+                fault_armed = true;
+                if (die_after_sec >= 0) std::thread([=] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds((long long)(die_after_sec * 1000)));
+                    WLOG("FAULT INJECTION: simulated crash after %.1f s", die_after_sec);
+                    std::_Exit(3);
+                }).detach();
+                if (hang_after_sec >= 0) std::thread([&, hang_after_sec] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds((long long)(hang_after_sec * 1000)));
+                    WLOG("FAULT INJECTION: node frozen after %.1f s", hang_after_sec);
+                    hang = true;
+                }).detach();
+            }
+            if (die_after_tasks >= 0 && (long long)tasks_done_total >= die_after_tasks) {
+                WLOG("FAULT INJECTION: simulated crash on task %u after %llu tasks", t.id, (unsigned long long)tasks_done_total);
+                std::_Exit(3);
+            }
+            double c0 = now_s();
+            Agg agg;
+            try {
+                if (t.shipped) {
+                    std::string bytes = std::move(t.bytes);
+                    const char* p = bytes.data();
+                    u64 base = t.base, len = bytes.size(), total = t.total;
+                    agg = process_range_parallel([=] { return std::unique_ptr<Source>(new MemSource(p, base, len, total)); },
+                                                 t.b, t.e, threads, block, sched, AggMode::Local, nullptr);
+                } else {
+                    if (t.total != local_size) throw std::runtime_error("local replica size differs from coordinator's file");
+                    agg = process_range_parallel([&] { return std::unique_ptr<Source>(new FileSource(data)); },
+                                                 t.b, t.e, threads, block, sched, AggMode::Local, nullptr);
+                }
+            } catch (std::exception& ex) {
+                WLOG("task %u failed: %s", t.id, ex.what());
+                std::_Exit(4);
+            }
+            std::string blob;
+            if (compact) agg.serialize_compact(blob); else agg.serialize(blob);
+            double compute = now_s() - c0;
+            cum_compute += compute;
+            if (slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds((long long)(compute * slow * 1000)));
+            while (hang) std::this_thread::sleep_for(std::chrono::seconds(1));
+            Writer res;
+            res.put(t.id).put(compute).put(cum_send).put(cum_wait).put(cum_compute).put(agg.lines);
+            res.s += blob;
+            double s0 = now_s();
+            bool ok;
+            {
+                std::lock_guard<std::mutex> g(send_mu);
+                ok = send_msg(s, M_RESULT, res.s);
+            }
+            cum_send += now_s() - s0;
+            if (!ok) break;
+            tasks_done_total++;
+        }
+        stop = true;
+        LG_CLOSESOCK(s);
+        rx.join();
+        hb.join();
+        if (shutdown) {
+            WLOG("%s shutdown: %llu tasks, compute %.3f s, send %.3f s, idle %.3f s", name.c_str(),
+                 (unsigned long long)tasks_done_total, cum_compute, cum_send, cum_wait);
+            return 0;
+        }
+        if (reconnect_sec <= 0) { WLOG("lost connection to coordinator"); return 2; }
+        WLOG("lost connection, reconnecting...");
+    }
+}

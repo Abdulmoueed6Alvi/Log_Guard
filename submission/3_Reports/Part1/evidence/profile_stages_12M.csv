@@ -1,0 +1,9 @@
+﻿stage,description,median_s,run1,run2,run3,run4,run5
+0,"S0 read file (fread 32 MB chunks)",0.2006,0.2008,0.1973,0.2006,0.2002,0.2040
+1,"S1 + split into lines (memchr)",0.3810,0.3812,0.3796,0.3799,0.3810,0.3821
+2,"S2 + parse fields (timestamp, kind, user, IP)",1.0088,1.0056,1.0088,1.0116,1.0083,1.0126
+3,"S3 + per-IP / hourly / per-user hash maps",1.2500,1.2534,1.2500,1.2577,1.2405,1.2457
+4,"S4 + distinct (user,IP) pair set",1.4463,1.4408,1.4535,1.4644,1.4362,1.4463
+5,"S5 + (IP,minute) failure map",1.7143,1.7474,1.7211,1.7060,1.7143,1.7051
+6,"S6 full aggregate (Agg::add_event)",1.7400,1.7360,1.7400,1.7287,1.7461,1.7740
+7,"S7 finalize only (sort+window+report)",0.1691,0.1673,0.1714,0.1691,0.1690,0.1706

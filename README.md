@@ -1,4 +1,15 @@
-# LogGuard: parallel and distributed SSH brute-force detection
+# Log_Guard: parallel and distributed SSH brute-force detection
+
+**Watch and try it**
+
+| | |
+|---|---|
+| Video (22 min, text on screen, live test on two laptops) | [LogGuard_Project_Video.mp4](submission/1_Video/LogGuard_Project_Video.mp4), [chapters](submission/1_Video/Video_Chapters.txt) |
+| Slides | [PowerPoint](submission/2_Presentation/LogGuard_Presentation.pptx), [PDF](submission/2_Presentation/LogGuard_Presentation.pdf) |
+| Final report | [CCP_Part3_Final_Report.pdf](submission/3_Reports/Part3/CCP_Part3_Final_Report.pdf); Parts 1 and 2 are in [submission/3_Reports](submission/3_Reports) |
+| Ready programs for Windows, no install | [submission/4_LAN_KIT](submission/4_LAN_KIT): start `LogGuard.bat` |
+
+AI tool used: Claude (Anthropic), for large parts of the code, text, measurements, slides and video.
 
 CCP project for Parallel and Distributed Computing (CS-426), domain C (server log security).
 Group: Abdul Moueed (233536), Alwaz (233590), Muneeb (233560).

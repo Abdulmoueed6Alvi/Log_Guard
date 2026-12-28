@@ -1,0 +1,12 @@
+bin/*.exe
+bin/*.dll
+bin/lg_*
+!bin/.keep
+*.o
+*.log
+data/
+results/tmp/
+__pycache__/
+gmon.out
+*.tmp
+ck.bin
