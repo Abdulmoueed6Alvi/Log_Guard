@@ -8,6 +8,9 @@
 | Slides | [PowerPoint](submission/2_Presentation/LogGuard_Presentation.pptx), [PDF](submission/2_Presentation/LogGuard_Presentation.pdf) |
 | Final report | [CCP_Part3_Final_Report.pdf](submission/3_Reports/Part3/CCP_Part3_Final_Report.pdf); Parts 1 and 2 are in [submission/3_Reports](submission/3_Reports) |
 | Ready programs for Windows, no install | [submission/4_LAN_KIT](submission/4_LAN_KIT): start `LogGuard.bat` |
+| Illustrated project report (21 pages, code and screenshots of the new control panel) | [LogGuard_LinkedIn_Report.pdf](submission/5_Project_Report/LogGuard_LinkedIn_Report.pdf) |
+
+The control panel in the code and in the kit is newer than the one in the video and the Part 3 report.
 
 AI tool used: Claude (Anthropic), for large parts of the code, text, measurements, slides and video.
 
