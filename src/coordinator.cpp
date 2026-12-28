@@ -444,6 +444,8 @@ int main(int argc, char** argv) {
     auto rel = [&] { return started ? now_s() - t_start : 0.0; };
     std::string phase = "waiting";
     double t_end = -1; std::string report_hash;
+    Trace trace; trace.on = dash.on();
+    double s_dist = NOT_YET, s_merge = NOT_YET, s_done = NOT_YET, t_first = NOT_YET;   // ends of the steps
     auto snapshot = [&] {
         std::string o = "{\"title\":" + jstr("Failed-login analysis of " + data) + ",\"job\":\"" + std::to_string(job) + "\",\"phase\":\"" + phase + "\",\"unit\":\"tasks\"";
         if (ha) o += std::string(",\"role\":\"") + (is_standby ? "standby" : was_standby ? "new primary" : "primary") + "\",\"epoch\":" + jint(epoch);
@@ -461,9 +463,20 @@ int main(int argc, char** argv) {
             auto& w = W[i];
             o += std::string(i ? "," : "") + "{\"name\":" + jstr(w.name) + ",\"state\":\"" + (!w.alive ? "dead" : w.suspected ? "suspected" : t_end >= 0 ? "finished" : "alive") +
                  "\",\"threads\":" + jint((u64)w.threads) + ",\"done\":" + jint(w.tasks_done) + ",\"busy\":" + jint(w.inflight.size()) + ",\"lines\":" + jint(w.lines) +
-                 ",\"info\":" + jstr("received " + std::to_string(w.bytes_in / 1000000) + " MB") + "}";
+                 ",\"info\":" + jstr("received " + std::to_string(w.bytes_in / 1000000) + " MB") + ",\"in\":" + jint(w.bytes_in) + ",\"out\":" + jint(w.bytes_out) + ",\"heard\":" + jnum(w.alive ? now_s() - w.last_seen : -1) + "}";
         }
-        return o + "]," + dash.tail() + "}";
+        o += "],\"input\":{\"bytes\":" + jint(size) + ",\"task_bytes\":" + jint(task_bytes) + ",\"files\":[" + jstr(data) + "]}";
+        size_t merged; { std::lock_guard<std::mutex> g(m.mu); merged = m.merged.size(); }
+        int al = 0, th = 0; u64 in = 0; for (auto& w : W) { in += w.bytes_in; al++; th += w.threads; }
+        size_t sent = 0; u64 rb = 0; for (auto& rp : reps) { sent += rp->sent; rb += rp->bytes; }
+        if (ha && !was_standby) o += ",\"replica\":{\"on\":" + std::string(reps.empty() ? "false" : "true") + ",\"sent\":" + jint(sent) + ",\"bytes\":" + jint(rb) + "}";
+        o += ",\"merged\":" + jint(merged) + ",\"steps\":[";
+        if (was_standby) o += step_json("Standby takes over", started ? -t_takeover : NOT_YET, started ? 0 : NOT_YET, started ? "new primary, epoch " + std::to_string(epoch) + ", " + std::to_string(replicated) + " results were already copied" : "following the primary, " + std::to_string(replicated) + " results copied") + ",";
+        o += step_json("Nodes join", (was_standby ? t_primary_lost : g_t0) - (started ? t_start : now_s()), started ? 0 : NOT_YET, std::to_string(al) + " of " + std::to_string(expect) + " nodes, " + std::to_string(th) + " threads") + ",";
+        o += step_json("Read and count", started ? 0 : NOT_YET, s_dist, std::to_string(done_count) + " of " + std::to_string(tasks.size()) + " tasks") + ",";
+        o += step_json("Merge partial results", t_first, s_merge, std::to_string(merged) + " of " + std::to_string(tasks.size()) + " merged by " + std::to_string(m.M) + " threads, " + std::to_string(in / 1000000) + " MB received") + ",";
+        o += step_json("Rules and report", s_merge, s_done, report_hash.empty() ? "brute force and password spraying" : "fingerprint " + report_hash) + "]" + trace.json();
+        return o + "," + dash.tail() + "}";
     };
     m.retain = ha;
     auto promote_ready = [&] { int c = 0; for (auto& w : W) c += w.alive; return c >= quorum; };
@@ -539,6 +552,7 @@ int main(int argc, char** argv) {
         if (!w.alive) return;
         w.alive = false;
         LG_CLOSESOCK(w.s);
+        trace.lose(w.id, rel());
         FailEvent fe{now_s() - t_start, w.id, w.name, reason, 0, -1, {}, w.suspected ? w.t_suspect : -1};
         for (int id : w.inflight) {
             Task& t = tasks[(size_t)id];
@@ -582,6 +596,7 @@ int main(int argc, char** argv) {
         t.runners.push_back(w.id);
         t.attempts++;
         w.inflight.push_back(id);
+        trace.open(id, w.id, rel());
     };
 
     size_t next_pending_hint = 0;
@@ -690,6 +705,7 @@ int main(int argc, char** argv) {
                 w.inflight.erase(std::remove(w.inflight.begin(), w.inflight.end(), id), w.inflight.end());
                 Task& t = tasks[(size_t)id];
                 t.runners.erase(std::remove(t.runners.begin(), t.runners.end(), w.id), t.runners.end());
+                if (dash.on()) { trace.close(id, w.id, r1 - t_start, comp, 0, t.done ? 'u' : 'd', lines); if (t_first <= NOT_YET) t_first = r1 - t_start; }
                 if (t.done) { dup_results++; continue; }
                 t.done = true; t.owner = w.id;
                 t.dur = r1 - t.t_start;
@@ -787,10 +803,10 @@ int main(int argc, char** argv) {
         if (alive_count() == 0 && !waiting_logged) { CLOG("no live workers - waiting for a worker to (re)join"); waiting_logged = true; }
     }
     double t_dist = now_s() - t_start;
-    phase = "merging";
+    phase = "merging"; s_dist = t_dist;
     if (dash.on()) dash.publish(snapshot());
     m.finish();
-    double t_after_merge = now_s() - t_start;
+    double t_after_merge = now_s() - t_start; s_merge = t_after_merge;
     for (auto& w : W) if (w.alive) { send_msg(w.s, M_SHUTDOWN, std::string()); LG_CLOSESOCK(w.s); }
     double f0 = now_s();
     FinalTimes ft;
@@ -805,7 +821,7 @@ int main(int argc, char** argv) {
          tasks.size(), (unsigned long long)m.global.lines(), t_total, t_dist, t_after_merge - t_dist, t_final);
 
     if (dash.on()) {
-        t_end = t_total; phase = "done";
+        t_end = t_total; phase = "done"; s_done = t_total;
         std::vector<std::string> fl;
         size_t p0 = rep.find("[FLAGGED]"), p1 = rep.find("[TOP_IPS");
         for (size_t i = rep.find('\n', p0) + 1; i < p1;) { size_t j = rep.find('\n', i); fl.push_back(rep.substr(i, j - i)); i = j + 1; }

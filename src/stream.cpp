@@ -138,7 +138,8 @@ static int run_detector(const Args& a) {
 }
 
 // -------------------------------------------------------------------- agent
-struct Det { sock_t s = LG_BADSOCK; std::string name; bool alive = true; u64 events = 0, alerts = 0; std::thread rx; double last_ack = 0; int pending = 0; int next_snap = 0; };
+static std::vector<std::string> split_names(const std::string& s) { std::vector<std::string> v; for (size_t i = 0; i < s.size();) { size_t j = s.find(',', i); if (j == std::string::npos) j = s.size(); v.push_back(s.substr(i, j - i)); i = j + 1; } return v; }
+struct Det { sock_t s = LG_BADSOCK; std::string name; bool alive = true; u64 events = 0, alerts = 0, bytes = 0, acks = 0; std::thread rx; double last_ack = 0; int pending = 0; int next_snap = 0; };
 // dt: arrival time of each line after t_first.  owe: detectors that still have
 // to answer (bit mask).  deps: batches whose lost part this replay stands in for.
 struct Batch { double t_first = 0; std::vector<float> dt; u64 owe = 0; int restores[64] = {}; int waits = 0; bool timed = true; std::vector<u64> deps; };
@@ -219,6 +220,7 @@ static int run_agent(const Args& a) {
         set_send_timeout(d.s, (int)(ack_to * 1000));
         D.push_back(std::move(d));
     }
+    { auto nm = split_names(a.get("--names", "")); for (size_t i = 0; i < nm.size() && i < D.size(); i++) D[i].name = nm[i]; }
     if (D.empty()) { LOG("--detectors needs host:port"); return 1; }
     int own[PARTS];
     for (int p = 0; p < PARTS; p++) own[p] = p % (int)D.size();
@@ -259,7 +261,7 @@ static int run_agent(const Args& a) {
             Det& d = D[(size_t)di];
             if (!d.alive) return;
             u64 seq = r.get<u64>(); u32 n = r.get<u32>();
-            d.last_ack = now; d.pending--;
+            d.last_ack = now; d.pending--; d.acks++;
             auto it = open.find(seq);
             for (u32 i = 0; i < n; i++) {
                 Hit h = r.get<Hit>();
@@ -298,7 +300,7 @@ static int run_agent(const Args& a) {
     LOG("streaming to %zu detector(s), %s", D.size(), rate > 0 ? (std::to_string((long long)rate) + " lines/s").c_str() : "no rate limit");
     t0 = now_s();
     u64 seq = 0, lines = 0; bool have = true, over = false; u64 nev = 0;
-    std::string phase = "streaming";
+    std::string phase = "streaming"; double s_read = NOT_YET, s_done = NOT_YET; const double t_prog = tw;
     auto snap = [&] {
         std::string o = "{\"title\":" + jstr("Real-time detection (stream)") + ",\"job\":\"s\",\"phase\":\"" + phase + "\",\"unit\":\"partitions\",\"elapsed\":" + jnum(now_s() - t0) +
             ",\"done\":0,\"total\":0,\"lines\":" + jint(lines);
@@ -308,9 +310,17 @@ static int run_agent(const Args& a) {
         for (size_t i = 0; i < D.size(); i++) {
             int np = 0; for (int p : own) np += p == (int)i;
             o += std::string(i ? "," : "") + "{\"name\":" + jstr(D[i].name) + ",\"state\":\"" + (D[i].alive ? "alive" : "dead") + "\",\"threads\":0,\"done\":" + jint(D[i].alerts) + ",\"busy\":" + jint((u64)std::max(0, D[i].pending)) +
-                 ",\"lines\":" + jint(D[i].events) + ",\"info\":" + jstr(std::to_string(np) + " of 64 partitions; work done = alerts raised, in progress = open batches") + "}";
+                 ",\"lines\":" + jint(D[i].events) + ",\"info\":" + jstr(std::to_string(np) + " of 64 partitions; work done = alerts raised, in progress = open batches") + ",\"out\":" + jint(D[i].bytes) + ",\"answers\":" + jint(D[i].acks) + ",\"heard\":" + jnum(D[i].alive && D[i].pending > 0 ? now_s() - D[i].last_ack : -1) + "}";
         }
-        return o + "]," + dash.tail() + "}";
+        std::vector<float> r(lat.end() - (long long)std::min<size_t>(lat.size(), 600), lat.end()); double p5 = 0;   // delay of the newest lines (one of 16 is measured)
+        if (!r.empty()) { std::nth_element(r.begin(), r.begin() + (long long)(r.size() / 2), r.end()); p5 = r[r.size() / 2]; }
+        int al = 0; for (auto& d : D) al += d.alive;
+        o += "],\"delay_ms\":" + jnum(p5 * 1e3) + ",\"worst_ms\":" + jnum(worst * 1e3) + ",\"rate\":" + jnum(rate) + ",\"batches\":" + jint(seq) + ",\"open\":" + jint(open.size()) + ",\"events_sent\":" + jint(nev) + ",\"moved_parts\":" + jint(moved) + ",\"replayed\":" + jint(replayed) + ",\"steps\":[" +
+             step_json("Connect detectors", t_prog - t0, 0, std::to_string(D.size()) + " detectors connected, " + std::to_string(al) + " still alive") + "," +
+             step_json("Read and route lines", 0, s_read, jint(lines) + " lines, " + jint(nev) + " events to 64 partitions") + "," +
+             step_json("Detect in memory", 0, s_done, jint(seq) + " batches sent, " + std::to_string(open.size()) + " open") + "," +
+             step_json("Alert and report", alerts.empty() ? NOT_YET : 0, s_done, jint(alerts.size()) + " alerts") + "]";
+        return o + "," + dash.tail() + "}";
     };
     auto fail = [&](std::unique_lock<std::mutex>& g, int di, const char* why) {  // mu is held
         Det& d = D[(size_t)di];
@@ -413,7 +423,7 @@ static int run_agent(const Args& a) {
             Writer w; w.put(s).put(sn);
             w.s.append((const char*)out[(size_t)i].data(), out[(size_t)i].size() * sizeof(Ev));
             if (d.pending == 0) d.last_ack = now_s();
-            d.pending++; d.events += out[(size_t)i].size(); b.owe |= 1ULL << i;
+            d.pending++; d.events += out[(size_t)i].size(); d.bytes += w.s.size(); b.owe |= 1ULL << i;
             send.emplace_back(i, std::move(w.s));
         }
         if (b.owe) open[s] = std::move(b);
@@ -421,6 +431,7 @@ static int run_agent(const Args& a) {
         g.unlock();
         for (auto& [i, w] : send) send_msg(D[(size_t)i].s, SM_BATCH, w);  // a failed send shows up as a closed connection
     }
+    s_read = now_s() - t0;
     {   // ---- drain
         std::unique_lock<std::mutex> g(mu);
         for (;;) {
@@ -432,7 +443,7 @@ static int run_agent(const Args& a) {
         }
     }
     double tt = now_s() - t0;
-    phase = "done";
+    phase = "done"; s_done = tt;
     { std::lock_guard<std::mutex> g(mu); dash.event(tt, "good", "Stream finished: " + std::to_string(alerts.size()) + " alerts"); if (dash.on()) dash.publish(snap()); }
     for (auto& d : D) { if (d.alive) send_msg(d.s, SM_BYE, ""); }
     for (auto& d : D) { d.rx.join(); if (d.s != LG_BADSOCK) LG_CLOSESOCK(d.s); }

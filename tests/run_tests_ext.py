@@ -97,7 +97,7 @@ def slownet():
     check("link stalls in the middle of a result: job still finishes", j and j["failures"] + j["suspects"] >= 1, j and f"{j['t_total']} s, {j['suspects']} suspected, {j['failures']} lost")
 
 def panel():
-    """The control panel from a private copy of the kit. It needs ports 5555-5803 and 8090-8091 free."""
+    """The control panel from a private copy of the kit. Its ports are moved by 2000, so an open panel does not disturb it."""
     import shutil, urllib.error
     t = tmp("panel"); os.makedirs(os.path.join(t, "bin"), exist_ok=True); port = free_port(); U = f"http://127.0.0.1:{port}"
     for f in os.listdir(BIN):
@@ -118,7 +118,12 @@ def panel():
         n = len(state()["rows"]); c, e = post("/api/job/start", **k)
         if c != 200: raise RuntimeError(e)
         s = until(lambda s: not s["job"]["running"]); return s["rows"][-1] if len(s["rows"]) > n else {"correct": 0, "losses": -1, "note": s["job"]["note"]}
-    ui = subprocess.Popen([os.path.abspath(os.path.join(t, "bin", "lg_ui" + EXE)), "--no-browser", "--port", str(port), "--auth-lines", "6000000", "--siem-lines", "3000000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def look(k, lost):   # what the page shows must add up: steps, time line, answer check
+        s = json.loads(req("/api/status")[1]); c = state()["check"]; ok = all(x["state"] == "done" for x in s["steps"]) and c["state"] == "done" and c["ok"] and c["a"] == c["b"]
+        if k["kind"] != "stream":
+            sp = s["spans"]; good = [x for x in sp if x[6] == "d"]; ok = ok and sorted(x[0] for x in good) == list(range(s["total"])) and sum(x[7] for x in good) == s["lines"] and all(0 <= x[2] <= x[3] <= s["elapsed"] + 0.01 for x in sp) and any(x[6] in "xo" for x in sp) == bool(lost)
+        check("  steps, time line and answer check add up", ok)
+    ui = subprocess.Popen([os.path.abspath(os.path.join(t, "bin", "lg_ui" + EXE)), "--no-browser", "--port", str(port), "--port-shift", "2000", "--auth-lines", "6000000", "--siem-lines", "3000000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1); post("/api/settings", lan=0, me=1)
         check("page is served", "LogGuard" in req("/")[1]); check("command without the page's header, or for another host name, is refused", req("/api/job/stop", {})[0] == 403 and req("/api/state", Host="evil.example")[0] == 403)
@@ -128,7 +133,7 @@ def panel():
         bad = [post("/api/job/start", **b)[0] for b in ({"kind": "x", "nodes": 3}, {"kind": "batch", "nodes": 9}, {"kind": "failover", "nodes": 1}, {"kind": "batch", "nodes": 1, "crash": 1})]; check("impossible jobs are refused", bad == [409] * 4)
         for name, k, lost in (("batch, 3 nodes", dict(kind="batch", nodes=3), 0), ("batch, slowed down, node crash", dict(kind="batch", nodes=3, crash=2, slow=1), 1), ("batch after that crash", dict(kind="batch", nodes=3), 0),
                               ("shuffle, node crash", dict(kind="shuffle", nodes=3, crash=3), 1), ("stream, node crash", dict(kind="stream", nodes=3, crash=3, rate=500000), 1)):
-            r = job(**k); check("job from the page: " + name, r["correct"] == 1 and r["losses"] == lost, f"{r.get('t')} s, {r['losses']} lost {r['note']}")
+            r = job(**k); look(k, lost); check("job from the page: " + name, r["correct"] == 1 and r["losses"] == lost, f"{r.get('t')} s, {r['losses']} lost {r['note']}")
         r = job(kind="failover", nodes=2); s = json.loads(req("/api/status")[1]); check("failover on 2 nodes: right report, third node stays out", r["correct"] == 1 and {x["name"] for x in s["nodes"]} == {"PC1", "PC2"}, r["note"])
         post("/api/job/start", kind="stream", nodes=3, rate=100000); time.sleep(1.5); post("/api/job/stop"); s = until(lambda s: not s["job"]["running"], 15); check("stop ends a running job", True, s["job"]["note"])
         ids = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={ui.pid}' | Where-Object Name -like 'lg_*').ProcessId"], capture_output=True, text=True).stdout.split()

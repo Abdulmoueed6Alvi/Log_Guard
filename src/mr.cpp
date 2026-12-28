@@ -385,7 +385,8 @@ static int run_coord(const Args& a) {
     bool started = false; double t0 = 0, t_map = 0, t_end = -1;
     size_t md = 0, rd = 0; u64 remote = 0, localb = 0, remaps = 0, redfails = 0, mapout = 0; int losses = 0;
     const std::string crash_node = a.get("--crash-node", ""); bool crash_sent = false;
-    double sum_fetch = 0; std::string phase = "waiting";
+    double sum_fetch = 0; std::string phase = "waiting"; const double t_prog = now_s();
+    Trace trace; trace.on = dash.on(); double s_map = NOT_YET, s_red0 = NOT_YET, s_fetch = NOT_YET, s_red = NOT_YET, s_done = NOT_YET;
     std::string job = std::to_string((u64)(now_s() * 1e6));
     auto rel = [&] { return started ? now_s() - t0 : 0; };
     auto snap = [&] {
@@ -399,14 +400,25 @@ static int run_coord(const Args& a) {
             auto& n = N[i];
             o += std::string(i ? "," : "") + "{\"name\":" + jstr(n.name) + ",\"state\":\"" + (!n.alive ? "dead" : t_end >= 0 ? "finished" : "alive") + "\",\"threads\":" + jint((u64)n.threads) + ",\"done\":" +
                  jint(n.mdone + n.rdone) + ",\"busy\":" + jint(n.maps.size() + n.reds.size()) + ",\"lines\":" + jint(n.lines) + ",\"info\":" +
-                 jstr(std::to_string(n.mdone) + " map, " + std::to_string(n.rdone) + " reduce, pulled " + std::to_string(n.shuf / 1000000) + " MB from other nodes") + "}";
+                 jstr(std::to_string(n.mdone) + " map, " + std::to_string(n.rdone) + " reduce, pulled " + std::to_string(n.shuf / 1000000) + " MB from other nodes") + ",\"in\":" + jint(n.shuf) + ",\"heard\":" + jnum(n.alive && t_end < 0 ? now_s() - n.seen : -1) + "}";
         }
-        return o + "]," + dash.tail() + "}";
+        o += "],\"n_map\":" + jint(M.size()) + ",\"input\":{\"bytes\":" + jint(total) + ",\"files\":[";
+        for (size_t i = 0; i < files.size(); i++) o += (i ? "," : "") + jstr(files[i]);
+        o += "],\"ranges\":[";
+        if (sp.size() <= 600) for (size_t i = 0; i < sp.size(); i++) o += (i ? ",[" : "[") + std::to_string(sp[i].file) + "," + jint(sp[i].b) + "," + jint(sp[i].e) + "]";
+        int al = 0, th = 0; for (auto& n : N) { al++; th += n.threads; }
+        const bool mapped = md == M.size();
+        o += "]},\"moved\":" + jint(remote) + ",\"kept\":" + jint(localb) + ",\"steps\":[" + step_json("Nodes join", t_prog - (started ? t0 : now_s()), started ? 0 : NOT_YET, std::to_string(al) + " of " + std::to_string(expect) + " nodes, " + std::to_string(th) + " threads") + "," +
+             step_json("Map: read and count", started ? 0 : NOT_YET, mapped ? s_map : NOT_YET, std::to_string(md) + " of " + std::to_string(M.size()) + " map tasks" + (remaps ? ", " + std::to_string(remaps) + " repeated" : "")) + "," +
+             step_json("Shuffle: exchange by key", s_red0, s_red > NOT_YET ? s_fetch : NOT_YET, std::to_string(remote / 1000000) + " MB between nodes, " + std::to_string(localb / 1000000) + " MB stayed local") + "," +
+             step_json("Reduce: apply the rules", s_red0, s_red, std::to_string(rd) + " of " + std::to_string(Q.size()) + " reduce tasks") + "," +
+             step_json("Sort and write report", s_red, s_done, t_end >= 0 ? "report complete" : "one sorted report") + "]" + trace.json();
+        return o + "," + dash.tail() + "}";
     };
     auto drop = [&](size_t i, const char* why) {
         Node& n = N[i];
         if (!n.alive) return;
-        n.alive = false; LG_CLOSESOCK(n.s); losses++;
+        n.alive = false; LG_CLOSESOCK(n.s); losses++; trace.lose((int)i, rel(), (int)M.size());
         int redo = 0, run = 0;
         for (auto& j : M) if (j.node == (int)i && j.st != '.') { if (j.st == 'd') { redo++; md--; remaps++; } else run++; j = Job(); }
         for (auto& j : Q) if (j.node == (int)i && j.st == 'r') { j = Job(); run++; }
@@ -443,11 +455,13 @@ static int run_coord(const Args& a) {
             if (ty == MM_MAPDONE) {
                 u32 m = r.get<u32>(); Totals t = r.get<Totals>();
                 n.maps.erase(std::remove(n.maps.begin(), n.maps.end(), (int)m), n.maps.end());
+                u64 obytes = r.get<u64>(); trace.close((int)m, (int)i, rel(), r.get<double>(), 0, M[m].st == 'd' || M[m].node != (int)i ? 'u' : 'd', t.lines);
                 if (M[m].st == 'd' || M[m].node != (int)i) continue;
-                M[m].st = 'd'; md++; mt[m] = t; mapout += r.get<u64>(); n.mdone++; n.lines += t.lines;
-                if (md == M.size()) { phase = "shuffle, reduce"; if (!t_map) t_map = rel(); LOG("map phase complete"); }
+                M[m].st = 'd'; md++; mt[m] = t; mapout += obytes; n.mdone++; n.lines += t.lines;
+                if (md == M.size()) { phase = "shuffle, reduce"; if (!t_map) t_map = rel(); s_map = rel(); LOG("map phase complete"); }
             } else if (ty == MM_REDDONE) {
-                u32 q = r.get<u32>(); u64 rb = r.get<u64>(), lb = r.get<u64>(); double tf = r.get<double>(); r.get<double>();
+                u32 q = r.get<u32>(); u64 rb = r.get<u64>(), lb = r.get<u64>(); double tf = r.get<double>(), tw = r.get<double>();
+                trace.close((int)(M.size() + q), (int)i, rel(), tw, tf, Q[q].st == 'd' ? 'u' : 'd', 0); s_fetch = std::max(s_fetch, rel() - tw + tf);
                 n.reds.erase(std::remove(n.reds.begin(), n.reds.end(), (int)q), n.reds.end());
                 if (Q[q].st == 'd') continue;
                 Q[q].st = 'd'; Q[q].node = (int)i; rd++; n.rdone++; remote += rb; localb += lb; sum_fetch += tf; n.shuf += rb;
@@ -456,6 +470,7 @@ static int run_coord(const Args& a) {
             } else if (ty == MM_REDFAIL) {
                 u32 q = r.get<u32>(), p = r.get<u32>(); redfails++;
                 n.reds.erase(std::remove(n.reds.begin(), n.reds.end(), (int)q), n.reds.end());
+                trace.close((int)(M.size() + q), (int)i, rel(), -1, 0, 'x', 0);
                 if (Q[q].st == 'r' && Q[q].node == (int)i) Q[q] = Job();
                 if (redfails < 4) LOG("reduce %u on %s could not fetch from %s", q, n.name.c_str(), N[p].name.c_str());
             }
@@ -475,7 +490,7 @@ static int run_coord(const Args& a) {
                 if (nm == M.size()) break;
                 Writer w; w.put((u32)nm).put(sp[nm].file).put(sp[nm].b).put(sp[nm].e).put((u32)R);
                 if (!send_msg(n.s, MM_MAP, w.s)) { drop(i, "send failed"); continue; }
-                M[nm].st = 'r'; M[nm].node = (int)i; n.maps.push_back((int)nm);
+                M[nm].st = 'r'; M[nm].node = (int)i; n.maps.push_back((int)nm); trace.open((int)nm, (int)i, rel());
             }
         if (md == M.size()) {
             u32 h0 = 0xFFFFFFFFu; for (auto& t : mt) h0 = std::min(h0, t.first_hour);
@@ -495,11 +510,12 @@ static int run_coord(const Args& a) {
                     w.put((u32)nq).put(h0).put(np);
                     for (size_t p = 0; p < N.size(); p++) if (!by[p].empty()) { w.put((u32)p).str(N[p].ip).put((u32)N[p].dport).put((u8)(p == i)).put((u32)by[p].size()); for (u32 m : by[p]) w.put(m); }
                     if (!send_msg(n.s, MM_REDUCE, w.s)) { drop(i, "send failed"); break; }
-                    Q[nq].st = 'r'; Q[nq].node = (int)i; n.reds.push_back((int)nq); any = true;
+                    Q[nq].st = 'r'; Q[nq].node = (int)i; n.reds.push_back((int)nq); any = true; trace.open((int)(M.size() + nq), (int)i, rel()); if (s_red0 <= NOT_YET) s_red0 = rel();
                 }
             }
         }
     }
+    s_red = rel();
     Totals tot; for (auto& t : mt) tot.add(t);
     std::vector<Alert> al; for (auto& v : res) al.insert(al.end(), v.begin(), v.end());
     std::string rep = siem_report(tot, al);
@@ -507,7 +523,7 @@ static int run_coord(const Args& a) {
     double tt = now_s() - t0;
     for (auto& n : N) if (n.alive) { send_msg(n.s, MM_BYE, ""); }
     LOG("done: %llu lines, %zu alerts, %.3f s (map %.3f s), %.1f MB moved between nodes", (unsigned long long)tot.lines, al.size(), tt, t_map, remote / 1e6);
-    t_end = tt; phase = "done";
+    t_end = tt; phase = "done"; s_done = tt;
     dash.event(tt, "good", "Report written: " + std::to_string(al.size()) + " alerts");
     dash.publish(snap());
     std::string js = "{\"prog\":\"mr\",\"nodes\":" + jint(N.size()) + ",\"lines\":" + jint(tot.lines) + ",\"alerts\":" + jint(al.size()) + ",\"maps\":" + jint(M.size()) + ",\"reducers\":" + jint((u64)R) +
